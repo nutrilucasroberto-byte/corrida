@@ -1242,7 +1242,7 @@
 
   const DEFAULT_CLOUD_CFG = {
     supabaseUrl: 'https://odubxjnvpspluiihajrg.supabase.co',
-    supabaseAnonKey: '',
+    supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9kdWJ4am52cHNwbHVpaWhhanJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MzU4MzUsImV4cCI6MjExMTUxMTgzNX0.SCEPktlkaDgTkD_R3X5CGSGDA-nJ7y_-ufs59SB3UmA',
     intervalsAthleteId: 'i821574',
     intervalsApiKey: '5klobqjeovgbbmhodwrbdliwl'
   };
@@ -1619,27 +1619,87 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
     localStorage.setItem(SCHEDULE_KEY, JSON.stringify(schedule));
     localStorage.setItem(WEEK_LOG_KEY, JSON.stringify(weekLog));
+    localStorage.setItem(COACH_GOAL_KEY, JSON.stringify(coachGoal));
     renderAll();
 
     if (!supabaseClient) return;
     setCloudStatus('cloud-syncing', 'Nuvem: Salvando...');
     try {
-      await supabaseClient.from('app_state').upsert({
+      const { error: stateErr } = await supabaseClient.from('app_state').upsert({
         id: 'lucas_main',
         schedule,
-        week_log: weekLog,
+        week_log: { ...weekLog, _coachGoal: coachGoal },
         updated_at: new Date().toISOString()
       });
+      if (stateErr) throw stateErr;
 
       const toUpsert = syncRunsList || runs;
       if (toUpsert.length) {
         const rows = toUpsert.map(runToDbRow);
-        await supabaseClient.from('runs').upsert(rows, { onConflict: 'id' });
+        const { error: runsErr } = await supabaseClient.from('runs').upsert(rows, { onConflict: 'id' });
+        if (runsErr) throw runsErr;
       }
       setCloudStatus('cloud-ok', 'Nuvem: Sincronizada');
     } catch (err) {
-      console.error(err);
+      console.error('Erro Supabase:', err);
       setCloudStatus('cloud-warn', 'Nuvem: Erro ao salvar');
+      showToast(`Erro ao gravar no Supabase: <strong>${escapeHtml(err.message || JSON.stringify(err))}</strong>`, 10000);
+    }
+  }
+
+  async function loadFromSupabaseCloud() {
+    if (!supabaseClient) return;
+    setCloudStatus('cloud-syncing', 'Nuvem: Carregando...');
+    try {
+      const { data: stateRow, error: stateErr } = await supabaseClient
+        .from('app_state')
+        .select('*')
+        .eq('id', 'lucas_main')
+        .maybeSingle();
+      if (stateErr) throw stateErr;
+
+      if (stateRow) {
+        if (Array.isArray(stateRow.schedule) && stateRow.schedule.length === 4) {
+          schedule = stateRow.schedule;
+          localStorage.setItem(SCHEDULE_KEY, JSON.stringify(schedule));
+        }
+        if (stateRow.week_log) {
+          if (stateRow.week_log._coachGoal) {
+            coachGoal = { ...DEFAULT_COACH_GOAL, ...stateRow.week_log._coachGoal };
+            localStorage.setItem(COACH_GOAL_KEY, JSON.stringify(coachGoal));
+          }
+          weekLog = stateRow.week_log;
+          localStorage.setItem(WEEK_LOG_KEY, JSON.stringify(weekLog));
+        }
+      }
+
+      const { data: dbRuns, error: runsErr } = await supabaseClient
+        .from('runs')
+        .select('*')
+        .order('date', { ascending: false });
+      if (runsErr) throw runsErr;
+
+      if (dbRuns && dbRuns.length > 0) {
+        const cloudIds = new Set(dbRuns.map(r => r.id));
+        const localOnlyRuns = runs.filter(r => !cloudIds.has(r.id));
+        runs = [...localOnlyRuns, ...dbRuns.map(dbRowToRun)].sort((a, b) => b.date.localeCompare(a.date));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
+        if (!runs.some(r => r.id === selectedRunId)) {
+          selectedRunId = runs[0].id;
+        }
+        if (localOnlyRuns.length > 0) {
+          await saveAllState(localOnlyRuns);
+        }
+      } else if (runs.length > 0) {
+        await saveAllState(runs);
+      }
+
+      setCloudStatus('cloud-ok', 'Nuvem: Sincronizada');
+      renderAll();
+    } catch (err) {
+      console.error('Erro ao carregar Supabase:', err);
+      setCloudStatus('cloud-warn', 'Nuvem: Falha conexão');
+      showToast(`Erro ao ler do Supabase: <strong>${escapeHtml(err.message || JSON.stringify(err))}</strong>`, 10000);
     }
   }
 
