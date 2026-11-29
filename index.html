@@ -1703,55 +1703,7 @@
     }
   }
 
-  async function deleteRunFromCloud(runId) {
-    if (!supabaseClient) return;
-    try {
-      await supabaseClient.from('runs').delete().eq('id', runId);
-    } catch (e) {}
-  }
-
-  async function loadFromSupabaseCloud() {
-    if (!supabaseClient) return;
-    setCloudStatus('cloud-syncing', 'Nuvem: Carregando...');
-    try {
-      const { data: stateRow } = await supabaseClient
-        .from('app_state')
-        .select('*')
-        .eq('id', 'lucas_main')
-        .maybeSingle();
-
-      if (stateRow) {
-        if (Array.isArray(stateRow.schedule) && stateRow.schedule.length === 4) {
-          schedule = stateRow.schedule;
-          localStorage.setItem(SCHEDULE_KEY, JSON.stringify(schedule));
-        }
-        if (stateRow.week_log) {
-          weekLog = stateRow.week_log;
-          localStorage.setItem(WEEK_LOG_KEY, JSON.stringify(weekLog));
-        }
-      }
-
-      const { data: dbRuns } = await supabaseClient
-        .from('runs')
-        .select('*')
-        .order('date', { ascending: false });
-
-      if (dbRuns && dbRuns.length > 0) {
-        runs = dbRuns.map(dbRowToRun);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
-        if (!runs.some(r => r.id === selectedRunId)) {
-          selectedRunId = runs[0].id;
-        }
-      }
-
-      setCloudStatus('cloud-ok', 'Nuvem: Sincronizada');
-      renderAll();
-    } catch (err) {
-      console.error(err);
-      setCloudStatus('cloud-warn', 'Nuvem: Falha conexão');
-    }
-  }
-
+  
   // ============================================================
   // SINCRONIZAÇÃO AUTOMÁTICA COM INTERVALS.ICU (COM FUSO CORRIGIDO)
   // ============================================================
@@ -3319,7 +3271,7 @@
     coachGoal.deadlineIso = document.getElementById('cgDeadline').value || coachGoal.deadlineIso;
     coachGoal.stepKmPerGoodRun = parseFloat(document.getElementById('cgStep').value) || 0.3;
     localStorage.setItem(COACH_GOAL_KEY, JSON.stringify(coachGoal));
-    renderCoachView();
+    await saveAllState([]);
     showToast('Meta e prazo do treinador atualizados!', 4000);
   }
 
