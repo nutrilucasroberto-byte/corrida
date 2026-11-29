@@ -764,7 +764,55 @@
       padding-bottom: 10px;
       border-bottom: 1px solid var(--border);
     }
+/* CALENDÁRIO SLIDE & ABA TREINADOR */
+    .cal-slide-wrap {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 4px 2px 12px;
+      margin-bottom: 16px;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: thin;
+    }
+    .cal-slide-card {
+      min-width: 148px;
+      flex: 0 0 auto;
+      scroll-snap-align: start;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 13px;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .cal-slide-card:hover { border-color: var(--strava-orange); }
+    .cal-slide-card.is-today { border: 2px solid var(--strava-orange); background: #fffcfa; }
+    .cal-slide-card.is-next { border-left: 4px solid var(--strava-blue); }
+    .cal-slide-card.is-done { background: #f8fdf9; border-color: #9ed9a6; }
+    .cal-slide-card.is-rest { background: #fafafa; opacity: 0.85; cursor: default; }
 
+    .coach-goal-hero {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-left: 5px solid var(--strava-orange);
+      border-radius: 8px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+    .progress-bar-bg {
+      height: 12px;
+      background: var(--bg-subtle);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 10px 0 6px;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--strava-blue), var(--strava-orange));
+      transition: width 0.3s;
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -779,6 +827,7 @@
 
       <nav class="nav-links">
         <button class="nav-btn active" id="navFeed" onclick="switchView('view-feed', this)">Início</button>
+        <button class="nav-btn" id="navCoach" onclick="switchView('view-coach', this)">Treinador</button>
         <button class="nav-btn" id="navActivities" onclick="switchView('view-activities', this)">Histórico &amp; Zonas</button>
         <button class="nav-btn" id="navFitness" onclick="switchView('view-fitness', this)">Carga &amp; Fadiga</button>
         <button class="nav-btn" id="navAddRun" onclick="switchView('view-add-run', this)">+ Nova Corrida</button>
@@ -802,6 +851,11 @@
     <!-- TELA 1: INÍCIO -->
     <div id="view-feed" class="view-section">
       <div id="todayBannerContainer"></div>
+      <div class="section-heading" style="margin-top:0;">
+        <span>Calendário Próximos 14 Dias (Deslize →)</span>
+        <span style="font-size:0.74rem; color:var(--strava-blue);" id="nextWorkoutCountdownLabel"></span>
+      </div>
+      <div class="cal-slide-wrap" id="homeCalendarSlide"></div>
 
       <div class="section-heading">
         <span>Agenda da Semana (Quarta · Sexta · Sábado · Domingo)</span>
@@ -900,7 +954,25 @@
         <canvas id="pmcChartCanvas" width="980" height="250" style="width:100%; height:250px; display:block;"></canvas>
       </div>
     </div>
+<!-- TELA 3A: TREINADOR & PROGRESSÃO -->
+    <div id="view-coach" class="view-section hidden">
+      <div class="section-heading" style="margin-top:0;">
+        <span>Plano do Treinador · Meta Alvo, Prazo &amp; Progressão Automática</span>
+        <button class="btn btn-primary btn-sm" onclick="aplicarProgressaoAutomaticaNaAgenda()">⚡ Aplicar Progressão na Agenda</button>
+      </div>
 
+      <div class="coach-goal-hero" id="coachGoalHeroBox"></div>
+
+      <div class="section-heading">
+        <span>Progressão Calculada por Sessão (Baseada no Seu Último Treino)</span>
+      </div>
+      <div class="schedule-grid" id="coachProgressionGrid"></div>
+
+      <div class="panel-box">
+        <h3>Relatório Estruturado de Evolução &amp; Ganho/Perda de Ritmo por Categoria</h3>
+        <div id="coachStructuredReportBox"></div>
+      </div>
+    </div>
     <!-- TELA 4: + NOVA CORRIDA -->
     <div id="view-add-run" class="view-section hidden">
       <div class="form-card">
@@ -1155,6 +1227,18 @@
   const SCHEDULE_KEY = 'lucas_schedule_v4';
   const WEEK_LOG_KEY = 'lucas_week_status_v2';
   const CLOUD_CFG_KEY = 'lucas_cloud_cfg_v1';
+  const COACH_GOAL_KEY = 'lucas_coach_goal_v1';
+  const DEFAULT_COACH_GOAL = {
+    title: '5,0 km Contínuos Sem Queda de Ritmo',
+    targetDistKm: 5.0,
+    targetPaceStr: '5:55',
+    deadlineIso: '2026-12-27',
+    stepKmPerGoodRun: 0.3
+  };
+  let coachGoal = (() => {
+    try { return { ...DEFAULT_COACH_GOAL, ...JSON.parse(localStorage.getItem(COACH_GOAL_KEY) || '{}') }; }
+    catch (e) { return { ...DEFAULT_COACH_GOAL }; }
+  })();
 
   const DEFAULT_CLOUD_CFG = {
     supabaseUrl: 'https://odubxjnvpspluiihajrg.supabase.co',
@@ -3168,10 +3252,235 @@
     }
   }
 
-  function renderAll() {
+  function saveCoachGoalFromInputs() {
+    coachGoal.title = document.getElementById('cgTitle').value.trim() || coachGoal.title;
+    coachGoal.targetDistKm = parseFloat(document.getElementById('cgDist').value) || 5.0;
+    coachGoal.targetPaceStr = document.getElementById('cgPace').value.trim() || '5:55';
+    coachGoal.deadlineIso = document.getElementById('cgDeadline').value || coachGoal.deadlineIso;
+    coachGoal.stepKmPerGoodRun = parseFloat(document.getElementById('cgStep').value) || 0.3;
+    localStorage.setItem(COACH_GOAL_KEY, JSON.stringify(coachGoal));
+    renderCoachView();
+    showToast('Meta e prazo do treinador atualizados!', 4000);
+  }
+
+  function renderHomeCalendarSlide() {
+    const container = document.getElementById('homeCalendarSlide');
+    const countdownEl = document.getElementById('nextWorkoutCountdownLabel');
+    if (!container) return;
+
+    const now = new Date();
+    const todayIso = toLocalIsoDate(now);
+    const items = [];
+    let nextFound = null;
+
+    for (let i = 0; i < 14; i++) {
+      const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+      const iso = toLocalIsoDate(dt);
+      const dow = dt.getDay();
+      const weekdayShort = dt.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+      const dayMonth = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      const sched = schedule.find(s => s.dayOfWeek === dow) || null;
+      const doneRun = runs.find(r => r.date === iso) || null;
+
+      let stateCls = sched ? '' : 'is-rest';
+      let badgeHtml = sched ? `<span class="badge ${getBadgeClass(sched.category)}">${escapeHtml(sched.category.split(' ')[0])}</span>` : `<span class="badge badge-muted">Descanso</span>`;
+
+      if (doneRun) {
+        stateCls = 'is-done';
+        badgeHtml = `<span class="badge badge-rod">✓ ${fmtComma(doneRun.distanceKm.toFixed(1))} km</span>`;
+      } else if (sched && !nextFound) {
+        nextFound = { i, weekdayShort, dayMonth, title: sched.title, window: sched.window, id: sched.id, iso };
+        stateCls += ' is-next';
+      }
+      if (iso === todayIso) stateCls += ' is-today';
+
+      const clickAttr = doneRun
+        ? `onclick="openRunDetail('${doneRun.id}')"`
+        : (sched ? `onclick="openScheduleDetail('${sched.id}', '${iso}')"` : '');
+
+      items.push(`
+        <div class="cal-slide-card ${stateCls}" ${clickAttr}>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <strong style="font-size:0.8rem; text-transform:capitalize;">${escapeHtml(weekdayShort)} · ${dayMonth}</strong>
+            ${iso === todayIso ? '<span class="badge badge-today">HOJE</span>' : ''}
+          </div>
+          <div style="margin-bottom:6px;">${badgeHtml}</div>
+          <div style="font-size:0.81rem; font-weight:700; color:var(--text-main); line-height:1.25;">
+            ${doneRun ? escapeHtml(doneRun.title) : (sched ? escapeHtml(sched.title) : 'Recuperação / Caminhada')}
+          </div>
+          <div style="font-size:0.72rem; color:var(--text-muted); margin-top:4px;">
+            ${sched ? escapeHtml(sched.window) : 'Sem corrida'}
+          </div>
+        </div>
+      `);
+    }
+
+    container.innerHTML = items.join('');
+    if (countdownEl && nextFound) {
+      const whenTxt = nextFound.i === 0 ? 'Hoje' : (nextFound.i === 1 ? 'Amanhã' : `em ${nextFound.i} dias (${nextFound.weekdayShort} ${nextFound.dayMonth})`);
+      countdownEl.innerHTML = `Próximo treino: <strong>${escapeHtml(nextFound.title)}</strong> — ${whenTxt} (${escapeHtml(nextFound.window)})`;
+    }
+  }
+
+  function computeProgressionRecommendations() {
+    const step = coachGoal.stepKmPerGoodRun || 0.3;
+    return schedule.map(item => {
+      const catRuns = runs.filter(r => r.type === item.category || (item.relatedCategories || []).includes(r.type));
+      const lastRun = catRuns[0] || null;
+      const prevRun = catRuns[1] || null;
+
+      let recommendedKm = parseFloat(item.volumeTarget.replace(',', '.')) || 3.0;
+      let rationale = 'Sem treino anterior na categoria — mantendo base inicial.';
+      let decisionBadge = 'badge-cont';
+      let decisionLabel = 'Base Inicial';
+
+      if (lastRun) {
+        const adh = computeAdherenceScore(lastRun);
+        const fat = computeClosingFatigue(lastRun);
+        const dropOk = !fat || fat.pct < 2.0;
+
+        if (adh.score >= 80 && dropOk && lastRun.distanceKm < coachGoal.targetDistKm) {
+          recommendedKm = Math.min(coachGoal.targetDistKm, Number((lastRun.distanceKm + step).toFixed(2)));
+          decisionBadge = 'badge-rod';
+          decisionLabel = `+${fmtComma(step.toFixed(1))} km (Progredir)`;
+          rationale = `Último treino (${fmtComma(lastRun.distanceKm.toFixed(2))} km) teve aderência ${adh.score}% e fechamento sólido (${fat ? fmtComma(fat.pct) + '%' : 'ok'}). Liberado aumentar volume.`;
+        } else if (lastRun.distanceKm >= coachGoal.targetDistKm) {
+          recommendedKm = coachGoal.targetDistKm;
+          decisionBadge = 'badge-rod';
+          decisionLabel = 'Consolidar 5,0 km';
+          rationale = `Meta de ${fmtComma(coachGoal.targetDistKm.toFixed(1))} km atingida. Foco agora em baixar o ritmo médio.`;
+        } else {
+          recommendedKm = lastRun.distanceKm;
+          decisionBadge = 'badge-warn';
+          decisionLabel = 'Manter Volume';
+          rationale = `Último treino teve aderência ${adh.score}%${fat && fat.pct >= 2.0 ? ` e queda de +${fmtComma(fat.pct)}% no fim` : ''}. Repita ${fmtComma(recommendedKm.toFixed(2))} km antes de subir.`;
+        }
+      }
+
+      let paceDeltaSec = null;
+      if (lastRun && prevRun) {
+        paceDeltaSec = Math.round((lastRun.movingTimeSec / lastRun.distanceKm) - (prevRun.movingTimeSec / prevRun.distanceKm));
+      }
+
+      return { item, lastRun, prevRun, recommendedKm, rationale, decisionBadge, decisionLabel, paceDeltaSec };
+    });
+  }
+
+  async function aplicarProgressaoAutomaticaNaAgenda() {
+    const recs = computeProgressionRecommendations();
+    recs.forEach(r => {
+      r.item.volumeTarget = `${fmtComma(r.recommendedKm.toFixed(1))} km`;
+    });
+    await saveAllState([]);
+    showToast('Volumes da agenda atualizados automaticamente conforme seu último treino!', 6000);
+  }
+
+  function renderCoachView() {
+    const heroEl = document.getElementById('coachGoalHeroBox');
+    const gridEl = document.getElementById('coachProgressionGrid');
+    const repEl = document.getElementById('coachStructuredReportBox');
+    if (!heroEl || !gridEl || !repEl) return;
+
+    const now = new Date();
+    const [dy, dm, dd] = coachGoal.deadlineIso.split('-').map(Number);
+    const deadlineDt = new Date(dy, dm - 1, dd);
+    const daysLeft = Math.max(0, Math.ceil((deadlineDt - now) / (1000 * 60 * 60 * 24)));
+    const weeksLeft = (daysLeft / 7).toFixed(1);
+
+    const continuousRuns = runs.filter(r => r.type !== 'HIIT / Intervalado');
+    const bestContDist = continuousRuns.reduce((m, r) => Math.max(m, r.distanceKm), 0);
+    const pctGoal = Math.min(100, Math.round((bestContDist / (coachGoal.targetDistKm || 5)) * 100));
+    const remainingKm = Math.max(0, coachGoal.targetDistKm - bestContDist);
+    const requiredWeeklyGain = weeksLeft > 0 ? (remainingKm / weeksLeft).toFixed(2) : remainingKm.toFixed(2);
+
+    heroEl.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:14px;">
+        <div style="flex:1; min-width:260px;">
+          <span class="badge badge-hiit">OBJETIVO ATIVO · FALTAM ${daysLeft} DIAS (${fmtComma(weeksLeft)} SEMANAS)</span>
+          <h2 style="font-size:1.25rem; margin:6px 0 4px;">${escapeHtml(coachGoal.title)}</h2>
+          <p style="font-size:0.85rem; color:var(--text-muted);">
+            Alvo: <strong>${fmtComma(coachGoal.targetDistKm.toFixed(1))} km</strong> a <strong>${escapeHtml(coachGoal.targetPaceStr)} /km</strong> até <strong>${formatShortBrDate(coachGoal.deadlineIso)}/${dy}</strong> ·
+            Maior contínuo atual: <strong>${fmtComma(bestContDist.toFixed(2))} km</strong> (${pctGoal}% da meta · ritmo necessário: +${fmtComma(requiredWeeklyGain)} km/semana).
+          </p>
+          <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${pctGoal}%;"></div></div>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+        <div class="field"><label>Nome do Objetivo</label><input type="text" id="cgTitle" value="${escapeHtml(coachGoal.title)}" /></div>
+        <div class="field"><label>Distância Alvo (km)</label><input type="number" step="0.1" id="cgDist" value="${coachGoal.targetDistKm}" /></div>
+        <div class="field"><label>Ritmo Alvo (/km)</label><input type="text" id="cgPace" value="${escapeHtml(coachGoal.targetPaceStr)}" /></div>
+        <div class="field"><label>Data Prazo</label><input type="date" id="cgDeadline" value="${coachGoal.deadlineIso}" /></div>
+        <div class="field"><label>Incremento/Treino (km)</label><input type="number" step="0.1" id="cgStep" value="${coachGoal.stepKmPerGoodRun}" /></div>
+        <div class="field" style="justify-content:flex-end;"><button class="btn btn-primary" onclick="saveCoachGoalFromInputs()">Salvar Meta</button></div>
+      </div>
+    `;
+
+    const recs = computeProgressionRecommendations();
+    gridEl.innerHTML = recs.map(r => `
+      <div class="sched-card">
+        <div>
+          <div class="sched-top">
+            <span class="sched-day">${escapeHtml(r.item.shortDay)}</span>
+            <span class="badge ${r.decisionBadge}">${r.decisionLabel}</span>
+          </div>
+          <div style="font-weight:700; font-size:0.95rem; margin:6px 0;">${escapeHtml(r.item.title)}</div>
+          <div class="sched-target">
+            Próximo volume: <strong>${fmtComma(r.recommendedKm.toFixed(1))} km</strong>
+            <div style="font-size:0.75rem; font-weight:500; color:var(--text-muted); margin-top:2px;">
+              Anterior: ${r.lastRun ? `${fmtComma(r.lastRun.distanceKm.toFixed(2))} km (${formatPace(r.lastRun.movingTimeSec / r.lastRun.distanceKm)}/km)` : 'Nenhum'}
+            </div>
+          </div>
+        </div>
+        <div style="font-size:0.78rem; color:var(--text-muted); line-height:1.4;">${escapeHtml(r.rationale)}</div>
+      </div>
+    `).join('');
+
+    const cats = getAllCategories();
+    repEl.innerHTML = `<div style="overflow-x:auto;"><table class="clean-table">
+      <thead>
+        <tr>
+          <th>Categoria</th>
+          <th>Sessões</th>
+          <th>Último Treino</th>
+          <th>Ganho/Perda Ritmo vs. Anterior</th>
+          <th>Melhor Ritmo Histórico</th>
+          <th>Status para Próximo Nível</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${cats.map(cat => {
+          const list = runs.filter(r => r.type === cat);
+          if (!list.length) return `<tr><td><span class="badge ${getBadgeClass(cat)}">${escapeHtml(cat)}</span></td><td>0</td><td>—</td><td>—</td><td>—</td><td>Aguardando 1ª sessão</td></tr>`;
+          const last = list[0], prev = list[1];
+          const lastPace = last.movingTimeSec / last.distanceKm;
+          const bestPace = Math.min(...list.map(x => x.movingTimeSec / x.distanceKm));
+          let deltaHtml = '<span class="tag-neutral">1ª sessão</span>';
+          if (prev) {
+            const diff = Math.round(lastPace - (prev.movingTimeSec / prev.distanceKm));
+            deltaHtml = diff < 0
+              ? `<span class="tag-gain">${formatDiffPace(diff)} (mais rápido)</span>`
+              : (diff > 0 ? `<span class="tag-loss">${formatDiffPace(diff)} (mais lento)</span>` : `<span class="tag-neutral">Estável (0:00)</span>`);
+          }
+          const adh = computeAdherenceScore(last);
+          return `<tr>
+            <td><span class="badge ${getBadgeClass(cat)}">${escapeHtml(cat)}</span></td>
+            <td>${list.length}</td>
+            <td><strong>${fmtComma(last.distanceKm.toFixed(2))} km</strong> · ${formatPace(lastPace)}/km (${formatShortBrDate(last.date)})</td>
+            <td>${deltaHtml}</td>
+            <td><strong>${formatPace(bestPace)} /km</strong></td>
+            <td><span class="badge ${adh.badgeClass}">Aderência ${adh.score}%</span></td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table></div>`;
+  }
+  
+function renderAll() {
     populateCategorySelects();
+    renderHomeCalendarSlide();
     renderScheduleSection();
     renderUnifiedHomeSummary();
+    renderCoachView();
     document.getElementById('activitiesVolumeStrip').innerHTML = buildActivitiesVolumeCardsHtml();
     renderGlobalPaceZonesCard();
     renderCategorySummaryCards();
@@ -3180,6 +3489,8 @@
     renderGroupedFeed();
     renderMonthlyHistoryTable();
     renderFitnessAndPmcView();
+  }
+    
   }
 
   function renderGlobalPaceZonesCard() {
