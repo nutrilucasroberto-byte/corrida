@@ -3264,7 +3264,7 @@
     }
   }
 
-  function saveCoachGoalFromInputs() {
+ async function saveCoachGoalFromInputs() {
     coachGoal.title = document.getElementById('cgTitle').value.trim() || coachGoal.title;
     coachGoal.targetDistKm = parseFloat(document.getElementById('cgDist').value) || 5.0;
     coachGoal.targetPaceStr = document.getElementById('cgPace').value.trim() || '5:55';
@@ -3765,6 +3765,15 @@ function renderAll() {
     if (nova !== null && nova.trim()) { run.type = nova.trim(); await saveAllState([run]); renderActivityDetail(); }
   }
 
+  async function deleteRunFromCloud(runId) {
+    if (!supabaseClient || !runId) return;
+    try {
+      await supabaseClient.from('runs').delete().eq('id', runId);
+    } catch (e) {
+      console.warn('Erro ao deletar do Supabase:', e);
+    }
+  }
+  
   async function excluirAtividadeAtual() {
     if (!confirm('Tem certeza que deseja excluir esta corrida?')) return;
     const delId = selectedRunId;
