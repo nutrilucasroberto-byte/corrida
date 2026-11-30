@@ -132,6 +132,7 @@
       font-size: 13px;
       color: #dc2626;
       display: none;
+      word-break: break-word;
     }
 
     .btn-logout {
@@ -1380,8 +1381,8 @@
     // =========================================================================
     // CONFIGURAÇÃO INICIAL & ESTADO PERSISTENTE
     // =========================================================================
-    const DEFAULT_SB_URL = 'https://gclmznwjjxbsmcvwopau.supabase.co';
-    const DEFAULT_SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdjbG16bndqanhic21jdndvcGF1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwNjI1NzIsImV4cCI6MjA5MTYzODU3Mn0.Z2F_O3_f_Y9zF-Y6J9yX2p8k7k3m4n5b6v7c8x9z0a1';
+    const DEFAULT_SB_URL = 'https://odubxjnvpspluiihajrg.supabase.co';
+    const DEFAULT_SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9kdWJ4am52cHNwbHVpaWhhanJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MzU4MzUsImV4cCI6MjExMTUxMTgzNX0.SCEPktlkaDgTkD_R3X5CGSGDA-nJ7y_-ufs59SB3UmA';
     const DEFAULT_INT_ATHLETE = 'i401483';
     const DEFAULT_INT_KEY = '5k901p275z317x83295z';
 
@@ -1546,7 +1547,14 @@
     function loadLocalState() {
       try {
         const savedCfg = JSON.parse(localStorage.getItem(STORAGE_KEY_CFG));
-        if (savedCfg) appConfig = { ...appConfig, ...savedCfg };
+        if (savedCfg) {
+          appConfig = {
+            ...appConfig,
+            ...savedCfg,
+            sbUrl: DEFAULT_SB_URL,
+            sbKey: DEFAULT_SB_KEY
+          };
+        }
       } catch (e) {}
 
       try {
@@ -1632,7 +1640,7 @@
       btn.textContent = 'Entrar';
 
       if (error) {
-        errBox.textContent = 'E-mail ou senha inválidos.';
+        errBox.textContent = `Falha no login: ${error.message}`;
         errBox.style.display = 'block';
         return;
       }
@@ -1911,7 +1919,7 @@
 
     function renderWeeklyGoalAndChart() {
       const now = new Date();
-      const dayOfWeek = now.getDay(); // 0=Dom, 1=Seg...
+      const dayOfWeek = now.getDay();
       const diffToMon = (dayOfWeek === 0 ? -6 : 1 - dayOfWeek);
       const monday = new Date(now);
       monday.setDate(now.getDate() + diffToMon);
@@ -1935,7 +1943,6 @@
       document.getElementById('weekRunsCount').textContent = `${weekRuns.length} ${weekRuns.length === 1 ? 'sessão' : 'sessões'}`;
       document.getElementById('weekTimeTotal').textContent = `${Math.round(weekSec / 60)} min`;
 
-      // Gráfico de barras dos 7 dias da semana
       const dayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
       const dayKms = [0, 0, 0, 0, 0, 0, 0];
 
@@ -1982,7 +1989,6 @@
         document.getElementById('nextWorkoutBannerDesc').textContent = nextSession.desc;
       }
 
-      // Sidebar list
       const sideList = document.getElementById('sidebarScheduleList');
       sideList.innerHTML = weeklySchedule.map((item, idx) => `
         <div class="schedule-item">
@@ -1997,7 +2003,6 @@
         </div>
       `).join('');
 
-      // Coach full cards
       const coachCards = document.getElementById('coachScheduleCards');
       coachCards.innerHTML = weeklySchedule.map((item, idx) => `
         <div class="plan-card ${item.dayCode === todayCode ? 'active-day' : ''}">
