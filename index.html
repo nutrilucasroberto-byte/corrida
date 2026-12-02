@@ -415,9 +415,11 @@
 
     .pr-split-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
     .pr-item-block { background: #fafafa; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
-    .pr-tag { font-size: 0.68rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
+    .pr-item-block.realistic-highlight { background: #fff8f5; border-color: #fdba74; }
+    .pr-tag { font-size: 0.67rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
     .pr-pace { font-size: 1.02rem; font-weight: 800; color: var(--strava-blue); line-height: 1.2; margin-top: 2px; }
-    .pr-time { font-size: 0.71rem; color: var(--text-muted); font-weight: 600; }
+    .pr-pace.orange { color: var(--strava-orange); }
+    .pr-time { font-size: 0.71rem; color: var(--text-muted); font-weight: 600; margin-top: 1px; }
 
     .prescription-banner {
       background: #ffffff;
@@ -1029,7 +1031,7 @@
       <div id="scheduleOverflowContainer"></div>
 
       <div class="section-heading">
-        <span>Resumo de Volume, Previsão 5 km, Melhores Marcas &amp; Estado de Forma</span>
+        <span>Resumo de Volume, Previsão 5 km (Contínua vs. HIIT), Melhores Marcas &amp; Forma</span>
         <button class="btn btn-sm" onclick="toggleHomeLegend()">? Legenda</button>
       </div>
       <div class="grid-5" id="unifiedHomeSummaryGrid"></div>
@@ -1038,7 +1040,7 @@
         <div class="legend-drawer-head" onclick="toggleHomeLegend()">
           <div style="display:flex; align-items:center; gap:8px;">
             <span class="badge badge-cont">GUIA RÁPIDO</span>
-            <strong style="font-size:0.9rem;">Como funciona a sincronização com Strava e o cálculo semanal?</strong>
+            <strong style="font-size:0.9rem;">Como funciona a sincronização com Strava e o filtro de previsão 5 km?</strong>
           </div>
           <span style="font-size:0.8rem; color:var(--text-muted); font-weight:700;" id="legendToggleLabel">Mostrar explicação ▼</span>
         </div>
@@ -1048,8 +1050,8 @@
             <p>Quando você termina uma corrida no Strava, abra o <strong>Intervals.icu</strong> por alguns segundos para ele receber o treino e depois clique em <strong>"↻ Sincronizar Strava"</strong> aqui no painel.</p>
           </div>
           <div class="legend-item-box">
-            <h4>2. Semana de Segunda a Domingo</h4>
-            <p>O volume semanal soma todas as corridas de <strong>segunda-feira até domingo (23h59)</strong> no horário local do Rio de Janeiro.</p>
+            <h4>2. Previsão Realista Contínua vs. Potencial Máximo (HIIT)</h4>
+            <p>A <strong>Previsão Realista Contínua</strong> usa apenas treinos contínuos &ge; 3 km com queda de ritmo &lt; 2% no km final (sem viés de pausas). O <strong>Potencial Máximo</strong> estima o teto com base nos tiros isolados de HIIT.</p>
           </div>
           <div class="legend-item-box">
             <h4>3. Banco de Dados Supabase</h4>
@@ -2271,66 +2273,143 @@
   }
 
   // ============================================================
-  // PREVISÃO 5 KM, VDOT, ZONAS & CARGA
+  // PREVISÃO 5 KM, VDOT (FILTRO DE QUALIDADE: CONTÍNUA VS HIIT), ZONAS & CARGA
   // ============================================================
+  function calcRawVdotFromEffort(distM, timeSec, shortDistancePenalty = 1.0) {
+    if (distM < 800 || timeSec <= 0) return 0;
+    const tMin = timeSec / 60;
+    const v = distM / tMin;
+    const vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v;
+    const pctMax = 0.8 + 0.1894393 * Math.exp(-0.012778 * tMin) + 0.2989558 * Math.exp(-0.1932605 * tMin);
+    const vdot = (vo2 / pctMax) * shortDistancePenalty;
+    return (vdot > 0 && vdot < 85) ? vdot : 0;
+  }
+
+  function predictSecondsForMetersAndVdot(distM, targetVdot) {
+    let lo = 3, hi = 120;
+    for (let iter = 0; iter < 35; iter++) {
+      const mid = (lo + hi) / 2;
+      const v = distM / mid;
+      const vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v;
+      const pctMax = 0.8 + 0.1894393 * Math.exp(-0.012778 * mid) + 0.2989558 * Math.exp(-0.1932605 * mid);
+      const estVdot = vo2 / pctMax;
+      if (estVdot > targetVdot) lo = mid; else hi = mid;
+    }
+    return Math.round(((lo + hi) / 2) * 60);
+  }
+
   function computeVdotAndPredictions() {
-    let bestVdot = 0;
-    let sourceLabel = 'Aguardando corridas';
+    // 1. PREVISÃO REALISTA CONTÍNUA (Apenas treinos contínuos >= 3 km com queda de ritmo < 2% no km final)
+    let realisticVdot = 0;
+    let realisticSourceLabel = 'Sem contínuo ≥ 3 km estável';
+    let hasQualifiedContinuous = false;
+
+    // 2. POTENCIAL MÁXIMO (Baseado nos tiros isolados de HIIT / melhor 1 km)
+    let hiitMaxVdot = 0;
+    let hiitSourceLabel = 'Sem sessão HIIT registrada';
+    let hasHiitData = false;
 
     runs.forEach(r => {
-      const candidates = [
-        { distM: r.distanceKm * 1000, timeSec: r.movingTimeSec, label: `${r.title} (${fmtComma(r.distanceKm.toFixed(2))} km)` }
-      ];
-      if (r.best1k && r.best1k.timeSec > 0) {
-        candidates.push({ distM: 1000, timeSec: r.best1k.timeSec, label: `Melhor 1 km (${formatPace(r.best1k.paceSec)}/km)` });
+      const isHiit = r.type === 'HIIT / Intervalado';
+
+      if (!isHiit && r.distanceKm >= 3.0) {
+        const fat = computeClosingFatigue(r);
+        const dropOk = !fat || fat.pct < 2.0;
+        if (dropOk) {
+          const vCont = calcRawVdotFromEffort(r.distanceKm * 1000, r.movingTimeSec, 1.0);
+          if (vCont > realisticVdot) {
+            realisticVdot = vCont;
+            hasQualifiedContinuous = true;
+            realisticSourceLabel = `${r.title} (${fmtComma(r.distanceKm.toFixed(2))} km · queda ${fat ? fmtComma(fat.pct) + '%' : '0%'})`;
+          }
+        }
       }
 
-      candidates.forEach(c => {
-        if (c.distM < 800 || c.timeSec <= 0) return;
-        const tMin = c.timeSec / 60;
-        const v = c.distM / tMin;
-        const vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v;
-        const pctMax = 0.8 + 0.1894393 * Math.exp(-0.012778 * tMin) + 0.2989558 * Math.exp(-0.1932605 * tMin);
-        const factor = c.distM < 2500 ? 0.94 : 1.0;
-        const vdot = (vo2 / pctMax) * factor;
-        if (vdot > bestVdot && vdot < 85) {
-          bestVdot = vdot;
-          sourceLabel = c.label;
+      if (isHiit) {
+        const hiitCandidates = [
+          { distM: r.distanceKm * 1000, timeSec: r.movingTimeSec, factor: 1.0, label: `${r.title} (${fmtComma(r.distanceKm.toFixed(2))} km)` }
+        ];
+        if (r.best1k && r.best1k.timeSec > 0) {
+          hiitCandidates.push({ distM: 1000, timeSec: r.best1k.timeSec, factor: 0.94, label: `Tiro 1 km (${formatPace(r.best1k.paceSec)}/km)` });
         }
-      });
+        hiitCandidates.forEach(c => {
+          const vHiit = calcRawVdotFromEffort(c.distM, c.timeSec, c.factor);
+          if (vHiit > hiitMaxVdot) {
+            hiitMaxVdot = vHiit;
+            hasHiitData = true;
+            hiitSourceLabel = c.label;
+          }
+        });
+      }
     });
 
-    if (bestVdot <= 0) bestVdot = 36.5;
-
-    function predictSecondsForMeters(distM) {
-      let lo = 3, hi = 120;
-      for (let iter = 0; iter < 35; iter++) {
-        const mid = (lo + hi) / 2;
-        const v = distM / mid;
-        const vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v;
-        const pctMax = 0.8 + 0.1894393 * Math.exp(-0.012778 * mid) + 0.2989558 * Math.exp(-0.1932605 * mid);
-        const estVdot = vo2 / pctMax;
-        if (estVdot > bestVdot) lo = mid; else hi = mid;
-      }
-      return Math.round(((lo + hi) / 2) * 60);
+    // Fallback se houver contínuo >= 3 km mas com queda >= 2%
+    if (realisticVdot <= 0) {
+      runs.forEach(r => {
+        if (r.type !== 'HIIT / Intervalado' && r.distanceKm >= 3.0) {
+          const vFallback = calcRawVdotFromEffort(r.distanceKm * 1000, r.movingTimeSec, 1.0);
+          if (vFallback > realisticVdot) {
+            realisticVdot = vFallback;
+            realisticSourceLabel = `${r.title} (queda ≥ 2% no km final)`;
+          }
+        }
+      });
     }
 
-    const pred5kSec = predictSecondsForMeters(5000);
-    const maxDistRun = runs.reduce((m, r) => Math.max(m, r.distanceKm), 0);
-    const latestRun = runs[0] || null;
-    const latestFatigue = latestRun ? computeClosingFatigue(latestRun) : null;
+    if (realisticVdot <= 0) realisticVdot = 35.0;
+    if (hiitMaxVdot <= 0) {
+      // Caso ainda não haja HIIT categorizado, busca melhor 1k geral como referência de teto
+      runs.forEach(r => {
+        if (r.best1k && r.best1k.timeSec > 0) {
+          const v1k = calcRawVdotFromEffort(1000, r.best1k.timeSec, 0.94);
+          if (v1k > hiitMaxVdot) {
+            hiitMaxVdot = v1k;
+            hasHiitData = true;
+            hiitSourceLabel = `Melhor 1 km (${formatPace(r.best1k.paceSec)}/km)`;
+          }
+        }
+      });
+      if (hiitMaxVdot <= 0) hiitMaxVdot = realisticVdot;
+    }
+
+    const pred5kSec = predictSecondsForMetersAndVdot(5000, realisticVdot);
+    const pred5kPace = pred5kSec / 5;
+
+    const hiitPred5kSec = predictSecondsForMetersAndVdot(5000, hiitMaxVdot);
+    const hiitPred5kPace = hiitPred5kSec / 5;
+
+    const continuousRuns = runs.filter(r => r.type !== 'HIIT / Intervalado');
+    const maxContDist = continuousRuns.reduce((m, r) => Math.max(m, r.distanceKm), 0);
+    const latestContRun = continuousRuns[0] || null;
+    const latestContFatigue = latestContRun ? computeClosingFatigue(latestContRun) : null;
 
     let readinessLabel = 'Base 3,0 → 5,0 km';
     let readinessBadge = 'badge-cont';
-    if (maxDistRun >= 4.8 && (!latestFatigue || latestFatigue.readyFor5k)) {
+    if (maxContDist >= 4.8 && (!latestContFatigue || latestContFatigue.readyFor5k)) {
       readinessLabel = 'Pronto para 5 km contínuos';
       readinessBadge = 'badge-rod';
-    } else if (maxDistRun >= 3.4) {
+    } else if (maxContDist >= 3.4) {
       readinessLabel = 'Transição 3,5 → 5,0 km';
+      readinessBadge = 'badge-warn';
+    } else if (!hasQualifiedContinuous && continuousRuns.length > 0) {
+      readinessLabel = 'Estabilizar queda < 2%';
       readinessBadge = 'badge-warn';
     }
 
-    return { vdot: Number(bestVdot.toFixed(1)), sourceLabel, pred5kSec, pred5kPace: pred5kSec / 5, readinessLabel, readinessBadge };
+    return {
+      vdot: Number(realisticVdot.toFixed(1)),
+      sourceLabel: realisticSourceLabel,
+      hasQualifiedContinuous,
+      pred5kSec,
+      pred5kPace,
+      hiitVdot: Number(hiitMaxVdot.toFixed(1)),
+      hiitSourceLabel,
+      hasHiitData,
+      hiitPred5kSec,
+      hiitPred5kPace,
+      readinessLabel,
+      readinessBadge
+    };
   }
 
   function computeGlobalBestRecords() {
@@ -2509,7 +2588,6 @@
     const acwr = Number((atl / ctl).toFixed(2));
     const checkin = getTodayCheckin();
 
-    // 3. Histórico da Sessão Anterior (Últimas 48h + Fadiga no Fechamento > 2%)
     const now = new Date();
     const todayZero = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const recentRuns48h = runs.filter(r => {
@@ -2592,7 +2670,6 @@
           { phase: `Km ${fmtComma(safeVol.toFixed(1))}`, text: `Encerrar no piso seguro de ${fmtComma(safeVol.toFixed(1))} km sem acelerar no final.` }
         ];
       } else {
-        // Contínuo Negativo (ex: TSB -14,9 -> trava em 3,0 km, alivia abertura em +4s/km)
         const adjOpen = baseOpenSec + 4;
         const adjClose = baseCloseSec + 2;
         adjustedPaceStr = `Abrir ${formatPace(adjOpen)} → Fechar ${formatPace(adjClose)} /km`;
@@ -2635,11 +2712,9 @@
         ];
       }
     } else {
-      // Equilíbrio (-10 a +4.9)
       stateClass = '';
       stateBadgeClass = 'badge-cont';
       stateLabel = `Equilíbrio (TSB ${tsb > 0 ? '+' : ''}${fmtComma(tsb.toFixed(1))})`;
-      const targetVol = holdVolumeProgression ? floor : ceiling;
       lockedVolumeStr = holdVolumeProgression
         ? `${fmtComma(floor.toFixed(1))} km (Piso por ACWR/48h)`
         : workout.volumeTarget;
@@ -3015,10 +3090,21 @@
 
       <div class="stat-card">
         <div>
-          <div class="s-label">Previsão 5 km (VDOT ${fmtComma(pred.vdot.toFixed(1))})</div>
-          <div class="s-val" style="color:var(--strava-orange);">${formatDuration(pred.pred5kSec)}</div>
+          <div class="s-label">Previsão 5 km (Filtro Qualidade)</div>
+          <div class="pr-split-row">
+            <div class="pr-item-block realistic-highlight" title="${escapeHtml(pred.sourceLabel)}">
+              <div class="pr-tag" style="color:#c2410c;">Realista Contínua</div>
+              <div class="pr-pace orange">${formatDuration(pred.pred5kSec)}</div>
+              <div class="pr-time">${formatPace(pred.pred5kPace)}/km · VDOT ${fmtComma(pred.vdot.toFixed(1))}</div>
+            </div>
+            <div class="pr-item-block" title="${escapeHtml(pred.hiitSourceLabel)}">
+              <div class="pr-tag">Potencial (HIIT)</div>
+              <div class="pr-pace">${pred.hasHiitData ? formatDuration(pred.hiitPred5kSec) : '—'}</div>
+              <div class="pr-time">${pred.hasHiitData ? `${formatPace(pred.hiitPred5kPace)}/km · VDOT ${fmtComma(pred.hiitVdot.toFixed(1))}` : 'Sem HIIT'}</div>
+            </div>
+          </div>
         </div>
-        <div class="s-sub">Ritmo alvo: <strong>${formatPace(pred.pred5kPace)}/km</strong> · <span class="badge ${pred.readinessBadge}">${pred.readinessLabel}</span></div>
+        <div class="s-sub"><span class="badge ${pred.readinessBadge}">${pred.readinessLabel}</span> <span style="font-size:0.71rem;">Contínuos &ge; 3 km (queda &lt; 2%)</span></div>
       </div>
 
       <div class="stat-card ${records.best1k ? 'clickable-card' : ''}" ${prClickAttr}>
@@ -4118,25 +4204,14 @@
                 <div class="feed-stat"><div class="fs-label">Distância</div><div class="fs-val">${fmtComma(r.distanceKm.toFixed(2))} km</div></div>
                 <div class="feed-stat"><div class="fs-label">Tempo</div><div class="fs-val">${formatDuration(r.movingTimeSec)}</div></div>
                 <div class="feed-stat"><div class="fs-label">Ritmo</div><div class="fs-val">${pace} /km</div></div>
-                <div class="feed-stat"><div class="fs-label">1km mais rápido</div><div class="fs-val">${r.best1k ? formatPace(r.best1k.paceSec) + ' /km' : '—'}</div></div>
+                <div class="feed-stat"><div class="fs-label">Ganho elev.</div><div class="fs-val">${r.elevationM || 0} m</div></div>
               </div>
               ${buildMiniRouteSvg(r)}
             </div>
           </div>
         `;
       }).join('');
-      return `
-        <div style="margin-bottom:24px;">
-          <div class="feed-group-header">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span class="badge ${getBadgeClass(cat)}">${escapeHtml(cat)}</span>
-              <strong style="font-size:0.9rem;">Treinos na Categoria</strong>
-            </div>
-            <span style="font-size:0.81rem; color:var(--text-muted);">Acumulado: <strong>${fmtComma(catKm.toFixed(2))} km</strong></span>
-          </div>
-          ${cardsHtml}
-        </div>
-      `;
+      return `<div><div class="feed-group-header"><div style="display:flex; align-items:center; gap:8px;"><span class="badge ${getBadgeClass(cat)}">${escapeHtml(cat)}</span><strong>${catRuns.length} corrida(s)</strong></div><span style="font-size:0.83rem; color:var(--text-muted);">Total: <strong>${fmtComma(catKm.toFixed(2))} km</strong></span></div>${cardsHtml}</div>`;
     }).join('');
   }
 
@@ -4144,28 +4219,37 @@
     const map = new Map();
     runs.forEach(r => {
       const ym = r.date.slice(0, 7);
-      if (!map.has(ym)) {
-        const [y, m] = ym.split('-').map(Number);
-        const name = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-        map.set(ym, { ym, label: name.charAt(0).toUpperCase() + name.slice(1), count: 0, distKm: 0, timeSec: 0 });
-      }
-      const g = map.get(ym); g.count += 1; g.distKm += r.distanceKm; g.timeSec += r.movingTimeSec;
+      if (!map.has(ym)) map.set(ym, { ym, count: 0, km: 0, sec: 0 });
+      const it = map.get(ym);
+      it.count++; it.km += r.distanceKm; it.sec += r.movingTimeSec;
     });
-    const list = Array.from(map.values()).sort((a, b) => b.ym.localeCompare(a.ym));
-    document.getElementById('monthlyHistoryTableBody').innerHTML = list.map(m => `<tr><td><strong>${escapeHtml(m.label)}</strong></td><td>${m.count} corrida(s)</td><td><strong>${fmtComma(m.distKm.toFixed(2))} km</strong></td><td>${formatDuration(m.timeSec)}</td><td>${formatPace(m.distKm > 0 ? m.timeSec / m.distKm : 0)} /km</td></tr>`).join('');
+    const sorted = Array.from(map.values()).sort((a, b) => b.ym.localeCompare(a.ym));
+    document.getElementById('monthlyHistoryTableBody').innerHTML = sorted.map(m => {
+      const [y, mo] = m.ym.split('-').map(Number);
+      const mName = new Date(y, mo - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+      return `<tr><td><strong>${mName.charAt(0).toUpperCase() + mName.slice(1)}</strong></td><td>${m.count}</td><td><strong>${fmtComma(m.km.toFixed(2))} km</strong></td><td>${formatDuration(m.sec)}</td><td>${formatPace(m.sec / m.km)} /km</td></tr>`;
+    }).join('');
   }
 
   function renderActivityDetail() {
     const run = runs.find(r => r.id === selectedRunId) || runs[0];
     if (!run) return;
-    const avgPace = formatPace(run.movingTimeSec / run.distanceKm);
+    selectedRunId = run.id;
+
+    const avgPaceSec = Math.round(run.movingTimeSec / run.distanceKm);
+    const avgPaceStr = formatPace(avgPaceSec);
     const adh = computeAdherenceScore(run);
-    const fat = computeClosingFatigue(run);
+    const fatigue = computeClosingFatigue(run);
+    const runZones = computeRunPaceZones(run);
+    const hiitData = detectHiitIntervals(run);
 
     document.getElementById('stravaHeroCard').innerHTML = `
       <div class="strava-box-header">
-        <div>Lucas Roberto – Corrida <span class="badge ${getBadgeClass(run.type)}" style="margin-left:8px;">${escapeHtml(run.type)}</span> <span class="badge ${adh.badgeClass}" style="margin-left:6px;">Aderência: ${adh.score}%</span></div>
-        <div style="font-size:0.8rem; color:var(--text-muted);">Esforço (PSE) ${run.rpe}/10</div>
+        <div>Lucas Roberto – Corrida</div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span class="badge ${adh.badgeClass}">Aderência: ${adh.score}%</span>
+          <span class="badge ${getBadgeClass(run.type)}">${escapeHtml(run.type)}</span>
+        </div>
       </div>
       <div class="strava-hero">
         <div class="strava-hero-left">
@@ -4173,20 +4257,20 @@
           <div style="flex:1;">
             <div class="hero-date">${formatDateStravaPtBR(run.date, run.timeStr)}</div>
             <div class="hero-title" onclick="editarTituloAtividade()">${escapeHtml(run.title)}</div>
-            ${run.notes ? `<div class="desc-text" onclick="editarDescricaoAtividade()">${escapeHtml(run.notes)}</div>` : `<button class="desc-btn" onclick="editarDescricaoAtividade()">Adicione uma descrição</button>`}
+            ${run.notes ? `<div class="desc-text" onclick="editarNotasAtividade()">${escapeHtml(run.notes)}</div>` : `<button class="desc-btn" onclick="editarNotasAtividade()">Adicionar uma descrição</button>`}
           </div>
         </div>
         <div class="strava-hero-right">
           <div class="hero-primary-metrics">
             <div class="h-metric"><div class="hm-val">${fmtComma(run.distanceKm.toFixed(2))} <small>km</small></div><div class="hm-lbl">Distância</div></div>
-            <div class="h-metric"><div class="hm-val">${formatDuration(run.movingTimeSec)}</div><div class="hm-lbl">Tempo</div></div>
-            <div class="h-metric"><div class="hm-val">${avgPace} <small>/km</small></div><div class="hm-lbl">Ritmo Médio</div></div>
+            <div class="h-metric"><div class="hm-val">${formatDuration(run.movingTimeSec)}</div><div class="hm-lbl">Tempo de movimentação</div></div>
+            <div class="h-metric"><div class="hm-val">${avgPaceStr} <small>/km</small></div><div class="hm-lbl">Ritmo</div></div>
           </div>
           <div class="hero-secondary-metrics">
-            <div class="sec-row"><span>Elevação</span><strong>${run.elevationM || 0} m</strong></div>
+            <div class="sec-row"><span>Ganho de elevação</span><strong>${run.elevationM || 0} m</strong></div>
+            <div class="sec-row"><span>Esforço (PSE)</span><strong>${run.rpe || 7}/10</strong></div>
             <div class="sec-row"><span>Calorias</span><strong>${run.calories || Math.round(run.distanceKm * 86)}</strong></div>
-            <div class="sec-row"><span>400m Rápidos</span><strong>${run.best400 ? formatPace(run.best400.paceSec) + ' /km' : '—'}</strong></div>
-            <div class="sec-row"><span>1km Rápido</span><strong>${run.best1k ? formatPace(run.best1k.paceSec) + ' /km' : '—'}</strong></div>
+            <div class="sec-row"><span>Tempo decorrido</span><strong>${formatDuration(run.elapsedTimeSec)}</strong></div>
           </div>
         </div>
       </div>
@@ -4194,66 +4278,70 @@
 
     renderGpsMapSection(run);
 
-    const paces = run.splits.map(s => s.paceSec);
+    const splits = run.splits || [];
+    const paces = splits.map(s => s.paceSec);
     const minP = Math.min(...paces), maxP = Math.max(...paces);
-    document.getElementById('detailSplitsBody').innerHTML = run.splits.map(s => {
-      const kmLabel = s.distKm >= 0.98 ? `${s.km}` : `${fmtComma(s.distKm.toFixed(2))}`;
-      const barPct = maxP === minP ? 88 : Math.round(52 + ((maxP - s.paceSec) / (maxP - minP)) * 48);
-      const elevStr = s.elevM > 0 ? `+${s.elevM} m` : `${s.elevM || 0} m`;
-      return `<tr><td><strong>${kmLabel}</strong></td><td><strong>${formatPace(s.paceSec)}</strong> <span style="color:var(--text-muted); font-size:0.78rem;">/km</span></td><td style="color:var(--text-muted); font-size:0.81rem;">${elevStr}</td><td class="split-bar-cell"><span class="split-bar-fill" style="width:${barPct}%;"></span></td></tr>`;
+    document.getElementById('detailSplitsBody').innerHTML = splits.map(s => {
+      const kmLabel = s.distKm < 0.98 ? fmtComma(s.distKm.toFixed(2)) : String(s.km);
+      const ratio = maxP === minP ? 0.85 : (0.35 + 0.65 * ((maxP - s.paceSec) / (maxP - minP)));
+      return `<tr><td><strong>${kmLabel}</strong></td><td><strong>${formatPace(s.paceSec)}</strong> <span style="font-size:0.75rem; color:var(--text-muted);">/km</span></td><td>${s.elevM || 0} m</td><td class="split-bar-cell"><span class="split-bar-fill" style="width:${Math.round(ratio * 100)}%;"></span></td></tr>`;
     }).join('');
 
-    document.getElementById('chartAvgPaceLabel').textContent = `${avgPace} /km`;
-    drawStravaInteractiveChart(run);
-
-    const runZones = computeRunPaceZones(run);
-    document.getElementById('detailZonesBox').innerHTML = buildZonesCardHtml(runZones, 'Zonas de Ritmo Desta Sessão (Z1 a Z5)', `Ritmo médio: ${avgPace}/km`);
+    document.getElementById('chartAvgPaceLabel').textContent = `${avgPaceStr} /km`;
+    document.getElementById('detailZonesBox').innerHTML = buildZonesCardHtml(runZones, 'Tempo por Zona de Ritmo (Z1 a Z5)', `Ritmo médio: ${avgPaceStr}/km`);
 
     const intervalsBox = document.getElementById('detailIntervalsBox');
-    const hiitData = detectHiitIntervals(run);
     if (hiitData && (run.type === 'HIIT / Intervalado' || hiitData.reps.length >= 2)) {
       intervalsBox.classList.remove('hidden');
       intervalsBox.innerHTML = `
-        <h3><span>Tiros &amp; Intervalos Detectados (${hiitData.reps.length} blocos rápidos)</span><span class="badge ${hiitData.dropPct <= 3 ? 'badge-rod' : 'badge-warn'}">Queda 1º → Último: ${hiitData.dropPct > 0 ? '+' : ''}${fmtComma(hiitData.dropPct)}%</span></h3>
-        <div style="overflow-x:auto;"><table class="clean-table"><thead><tr><th>Tiro</th><th>Trecho</th><th>Distância</th><th>Tempo</th><th>Ritmo</th></tr></thead><tbody>
+        <h3><span>Detecção Automática de Tiros / Intervalos</span><span class="badge ${hiitData.dropPct <= 3 ? 'badge-rod' : 'badge-warn'}">Queda 1º→Último tiro: ${hiitData.dropPct > 0 ? '+' : ''}${fmtComma(hiitData.dropPct)}%</span></h3>
+        <div style="overflow-x:auto;"><table class="clean-table"><thead><tr><th>Tiro</th><th>Trecho</th><th>Distância</th><th>Tempo</th><th>Ritmo do Tiro</th></tr></thead><tbody>
           ${hiitData.reps.map(rep => `<tr><td><strong>#${rep.num}</strong></td><td>${rep.rangeStr}</td><td>${rep.distM} m</td><td>${formatDuration(rep.timeSec)}</td><td><strong style="color:var(--strava-orange);">${formatPace(rep.paceSec)} /km</strong></td></tr>`).join('')}
         </tbody></table></div>
       `;
     } else intervalsBox.classList.add('hidden');
 
+    const b400 = run.best400, b1k = run.best1k;
     document.getElementById('detailBestEfforts').innerHTML = `
       <div class="report-list">
-        <div class="report-item" style="border-left-color:var(--strava-blue);"><strong>400 metros mais rápidos:</strong> ${run.best400 ? `${formatPace(run.best400.paceSec)}/km (${formatDuration(run.best400.timeSec)})` : 'Não disponível'}</div>
-        <div class="report-item" style="border-left-color:var(--strava-blue);"><strong>1 km mais rápido:</strong> ${run.best1k ? `${formatPace(run.best1k.paceSec)}/km (${formatDuration(run.best1k.timeSec)})` : 'Não disponível'}</div>
-        ${fat ? `<div class="report-item" style="border-left-color:${fat.readyFor5k ? 'var(--strava-green)' : '#d97706'};"><strong>Fadiga no Fechamento (Km final vs. anteriores):</strong> ${fat.pct > 0 ? '+' : ''}${fmtComma(fat.pct)}% (${formatPace(fat.lastPace)}/km vs. ${formatPace(fat.prevAvgPace)}/km)</div>` : ''}
+        <div class="report-item"><strong>Melhor 400 m:</strong> ${b400 ? `${formatPace(b400.paceSec)}/km (${formatDuration(b400.timeSec)})` : '—'}</div>
+        <div class="report-item"><strong>Melhor 1 km:</strong> ${b1k ? `${formatPace(b1k.paceSec)}/km (${formatDuration(b1k.timeSec)})` : '—'}</div>
+        <div class="report-item" style="border-left-color:${fatigue?.readyFor5k ? 'var(--strava-green)' : 'var(--strava-amber)'};">
+          <strong>Fadiga no Fechamento:</strong> ${fatigue ? `${fatigue.pct > 0 ? '+' : ''}${fmtComma(fatigue.pct)}%` : '—'}
+        </div>
       </div>
     `;
 
-    document.getElementById('detailDistBadge').innerHTML = `<span class="badge ${adh.badgeClass}">${adh.score}% · ${adh.statusLabel}</span>`;
-    document.getElementById('detailDistribution').innerHTML = `<div class="report-list">${adh.reasons.map(r => `<div class="report-item" style="border-left-color:var(--strava-green);">${escapeHtml(r)}</div>`).join('')}</div>`;
+    document.getElementById('detailDistBadge').innerHTML = `<span class="badge ${adh.badgeClass}">${adh.statusLabel} (${adh.score}%)</span>`;
+    document.getElementById('detailDistribution').innerHTML = `<div class="report-list">${adh.reasons.map(r => `<div class="report-item" style="border-left-color:var(--strava-blue);">${escapeHtml(r)}</div>`).join('')}</div>`;
 
-    const sameCatRuns = runs.filter(r => r.type === run.type).sort((a, b) => a.date.localeCompare(b.date));
-    const idx = sameCatRuns.findIndex(r => r.id === run.id);
-    const prevRun = idx > 0 ? sameCatRuns[idx - 1] : null;
-    const curAvgSec = run.movingTimeSec / run.distanceKm;
-    let reportItems = [];
+    const sameCat = runs.filter(r => r.type === run.type).sort((a, b) => a.date.localeCompare(b.date));
+    const idx = sameCat.findIndex(r => r.id === run.id);
+    const prevRun = idx > 0 ? sameCat[idx - 1] : null;
+    let deltaHtml = `Primeira sessão registrada nesta categoria.`;
     if (prevRun) {
-      const prevAvgSec = prevRun.movingTimeSec / prevRun.distanceKm;
-      const diff = Math.round(curAvgSec - prevAvgSec);
-      const cls = diff < 0 ? 'tag-gain' : (diff > 0 ? 'tag-loss' : 'tag-neutral');
-      reportItems.push(`<div class="report-item"><strong>Comparação com o treino anterior (${formatShortBrDate(prevRun.date)}):</strong> <span class="${cls}">${formatDiffPace(diff)}</span> (${formatPace(prevAvgSec)}/km → ${formatPace(curAvgSec)}/km).</div>`);
-    } else reportItems.push(`<div class="report-item"><strong>Linha de Base:</strong> Primeira sessão registrada em <strong>${escapeHtml(run.type)}</strong>.</div>`);
-    document.getElementById('detailTechnicalReport').innerHTML = `<div class="report-list">${reportItems.join('')}</div>`;
+      const diffSec = Math.round(avgPaceSec - (prevRun.movingTimeSec / prevRun.distanceKm));
+      deltaHtml = diffSec < 0 ? `<span class="tag-gain">Ganho de ${formatDiffPace(diffSec)}</span> em relação ao anterior.` : `<span class="tag-loss">Variação de ${formatDiffPace(diffSec)}</span> em relação ao anterior.`;
+    }
+    document.getElementById('detailTechnicalReport').innerHTML = `<div class="report-list"><div class="report-item"><strong>Comparativo Histórico:</strong> ${deltaHtml}</div></div>`;
+    drawStravaActivityChart(run);
   }
 
   function toggleSeries(which) {
-    if (which === 'pace') { showPaceLine = !showPaceLine; document.getElementById('togglePaceBtn').classList.toggle('on', showPaceLine); document.getElementById('togglePaceLabel').textContent = showPaceLine ? 'sim' : 'não'; }
-    else { showElevArea = !showElevArea; document.getElementById('toggleElevBtn').classList.toggle('on-elev', showElevArea); document.getElementById('toggleElevLabel').textContent = showElevArea ? 'sim' : 'não'; }
-    const run = runs.find(r => r.id === selectedRunId) || runs[0];
-    if (run) drawStravaInteractiveChart(run);
+    if (which === 'pace') {
+      showPaceLine = !showPaceLine;
+      document.getElementById('togglePaceBtn').classList.toggle('on', showPaceLine);
+      document.getElementById('togglePaceLabel').textContent = showPaceLine ? 'sim' : 'não';
+    } else {
+      showElevArea = !showElevArea;
+      document.getElementById('toggleElevBtn').classList.toggle('on-elev', showElevArea);
+      document.getElementById('toggleElevLabel').textContent = showElevArea ? 'sim' : 'não';
+    }
+    const run = runs.find(r => r.id === selectedRunId);
+    if (run) drawStravaActivityChart(run);
   }
 
-  function drawStravaInteractiveChart(run) {
+  function drawStravaActivityChart(run) {
     const canvas = document.getElementById('stravaMainChart');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -4262,39 +4350,37 @@
     const stream = run.paceStream || [];
     if (stream.length < 2) return;
 
-    const padL = 56, padR = 56, padT = 36, padB = 34;
+    const padL = 70, padR = 54, padT = 22, padB = 34;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const maxDist = run.distanceKm;
     const paces = stream.map(p => p.paceSec);
-    const fastBound = Math.max(150, Math.floor((Math.min(...paces) - 10) / 15) * 15);
-    const slowBound = Math.ceil((Math.max(...paces) + 12) / 15) * 15;
-    const eles = stream.map(p => p.eleM || 40);
-    const minEle = Math.floor(Math.min(...eles) - 3), maxEle = Math.ceil(Math.max(...eles) + 4);
+    const fastBound = Math.max(150, Math.floor((Math.min(...paces) - 18) / 15) * 15);
+    const slowBound = Math.min(720, Math.ceil((Math.max(...paces) + 18) / 15) * 15);
+    const eles = stream.map(p => p.eleM);
+    const minEle = Math.floor(Math.min(...eles) - 6), maxEle = Math.ceil(Math.max(...eles) + 10);
 
-    const xOfDist = d => padL + (d / (maxDist || 1)) * plotW;
-    const yOfPace = p => padT + ((p - fastBound) / (slowBound - fastBound || 1)) * plotH;
-    const yOfEle = e => padT + plotH - ((e - minEle) / (maxEle - minEle || 1)) * plotH;
+    const xOf = d => padL + (d / (maxDist || 1)) * plotW;
+    const yPace = p => padT + ((p - fastBound) / (slowBound - fastBound || 1)) * plotH;
+    const yEle = e => padT + plotH - ((e - minEle) / (maxEle - minEle || 1)) * plotH;
 
-    ctx.strokeStyle = '#ececf2'; ctx.lineWidth = 1; ctx.font = '12px -apple-system, sans-serif';
+    ctx.strokeStyle = '#ececf2'; ctx.lineWidth = 1; ctx.font = '11px -apple-system, sans-serif';
     for (let i = 0; i <= 4; i++) {
       const pVal = fastBound + ((slowBound - fastBound) * i) / 4;
-      const y = yOfPace(pVal);
+      const y = yPace(pVal);
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-      ctx.fillStyle = '#6d6d78'; ctx.textAlign = 'right'; ctx.fillText(formatPace(pVal), padL - 8, y + 4);
-      const eVal = maxEle - ((maxEle - minEle) * i) / 4;
-      ctx.textAlign = 'left'; ctx.fillText(`${Math.round(eVal)} m`, W - padR + 8, y + 4);
+      ctx.fillStyle = '#6d6d78'; ctx.textAlign = 'right'; ctx.fillText(`${formatPace(pVal)} /km`, padL - 8, y + 4);
     }
 
     if (showElevArea) {
-      ctx.beginPath(); ctx.moveTo(xOfDist(stream[0].distKm), padT + plotH);
-      stream.forEach(pt => ctx.lineTo(xOfDist(pt.distKm), yOfEle(pt.eleM || 40)));
-      ctx.lineTo(xOfDist(stream[stream.length - 1].distKm), padT + plotH); ctx.closePath();
-      ctx.fillStyle = 'rgba(138, 138, 150, 0.28)'; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(xOf(stream[0].distKm), padT + plotH);
+      stream.forEach(pt => ctx.lineTo(xOf(pt.distKm), yEle(pt.eleM)));
+      ctx.lineTo(xOf(stream[stream.length - 1].distKm), padT + plotH); ctx.closePath();
+      ctx.fillStyle = 'rgba(130, 130, 145, 0.25)'; ctx.fill();
     }
 
     if (showPaceLine) {
       ctx.beginPath();
-      stream.forEach((pt, idx) => { const x = xOfDist(pt.distKm), y = yOfPace(pt.paceSec); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      stream.forEach((pt, idx) => { const x = xOf(pt.distKm), y = yPace(pt.paceSec); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
       ctx.strokeStyle = '#1a96d4'; ctx.lineWidth = 2.4; ctx.stroke();
     }
   }
@@ -4303,60 +4389,57 @@
     const run = runs.find(r => r.id === selectedRunId);
     if (!run) return;
     const novo = prompt('Título da corrida:', run.title);
-    if (novo !== null && novo.trim()) { run.title = novo.trim(); await saveAllState([run]); renderActivityDetail(); }
+    if (novo && novo.trim()) { run.title = novo.trim(); await saveAllState([run]); renderActivityDetail(); }
   }
 
-  async function editarDescricaoAtividade() {
+  async function editarNotasAtividade() {
     const run = runs.find(r => r.id === selectedRunId);
     if (!run) return;
-    const nova = prompt('Descrição / observações:', run.notes || '');
-    if (nova !== null) { run.notes = nova.trim(); await saveAllState([run]); renderActivityDetail(); }
+    const novo = prompt('Descrição / sensações:', run.notes || '');
+    if (novo !== null) { run.notes = novo.trim(); await saveAllState([run]); renderActivityDetail(); }
   }
 
   async function editarCategoriaAtividade() {
     const run = runs.find(r => r.id === selectedRunId);
     if (!run) return;
-    const nova = prompt(`Alterar categoria (${getAllCategories().join(', ')}):`, run.type);
-    if (nova && nova.trim()) { run.type = normalizeCategoryName(nova.trim()); await saveAllState([run]); renderActivityDetail(); }
+    const cats = getAllCategories();
+    const escolha = prompt(`Categorias:\n${cats.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\nDigite o número ou o nome:`, run.type);
+    if (!escolha) return;
+    const num = parseInt(escolha, 10);
+    run.type = (!isNaN(num) && cats[num - 1]) ? cats[num - 1] : escolha.trim();
+    await saveAllState([run]);
+    renderActivityDetail();
   }
 
   async function excluirAtividadeAtual() {
     const run = runs.find(r => r.id === selectedRunId);
     if (!run || !confirm(`Excluir "${run.title}"?`)) return;
-    const deletedId = run.id;
-    runs = runs.filter(r => r.id !== deletedId);
+    runs = runs.filter(r => r.id !== selectedRunId);
     selectedRunId = runs.length ? runs[0].id : null;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(runs));
-    if (supabaseClient) {
-      await supabaseClient.from('runs').delete().eq('id', deletedId);
-    }
-    goHomeFeed();
-  }
-
-  function baixarBackupJsonLocal() {
-    const blob = new Blob([JSON.stringify({ runs, schedule, weekLog }, null, 2)], { type: 'application/json;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'backup_corrida_lucas.json'; a.click(); URL.revokeObjectURL(url);
+    if (supabaseClient) await supabaseClient.from('runs').delete().eq('id', run.id);
+    await saveAllState([]);
+    switchView('view-activities', document.getElementById('navActivities'));
   }
 
   function exportarCSV() {
-    const headers = ['Data', 'Hora', 'Titulo', 'Categoria', 'Distancia_km', 'Tempo_s', 'Ritmo_Medio', 'Elevacao_m', 'PSE'];
-    const rows = runs.map(r => [r.date, r.timeStr, `"${r.title}"`, `"${r.type}"`, r.distanceKm.toFixed(2), r.movingTimeSec, formatPace(r.movingTimeSec / r.distanceKm), r.elevationM, r.rpe]);
-    const csv = [headers.join(';'), ...rows.map(r => r.join(';'))].join('\n');
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'corridas_lucas_roberto.csv'; a.click(); URL.revokeObjectURL(url);
+    const headers = ['Data', 'Hora', 'Titulo', 'Categoria', 'Distancia_km', 'Tempo_seg', 'Ritmo_Medio', 'Elevacao_m', 'PSE', 'Notas'];
+    const rows = runs.map(r => [r.date, r.timeStr, `"${(r.title || '').replace(/"/g, '""')}"`, `"${r.type}"`, r.distanceKm.toFixed(2), r.movingTimeSec, formatPace(r.movingTimeSec / r.distanceKm), r.elevationM || 0, r.rpe || 7, `"${(r.notes || '').replace(/"/g, '""')}"`].join(';'));
+    const blob = new Blob(['\uFEFF' + [headers.join(';'), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'corridas_lucas_roberto.csv'; a.click();
   }
 
-  window.addEventListener('DOMContentLoaded', () => {
-    const todayStr = toLocalIsoDate(new Date());
-    document.getElementById('gpxDate').value = todayStr;
-    document.getElementById('manDate').value = todayStr;
-    document.getElementById('pasteDate').value = todayStr;
-    initSupabaseClient();
-    renderAll();
-    checkAuthSession();
-  });
+  function baixarBackupJsonLocal() {
+    const blob = new Blob([JSON.stringify({ schedule, weekLog, runs }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `backup_corridas_${toLocalIsoDate(new Date())}.json`; a.click();
+  }
+
+  document.getElementById('manDate').value = toLocalIsoDate(new Date());
+  document.getElementById('gpxDate').value = toLocalIsoDate(new Date());
+  document.getElementById('pasteDate').value = toLocalIsoDate(new Date());
+
+  initSupabaseClient();
+  renderAll();
+  checkAuthSession();
 </script>
 </body>
 </html>
