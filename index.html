@@ -957,6 +957,29 @@
       transition: width 0.3s;
     }
     .hidden { display: none !important; }
+    /* LIVE PACER & DRAG-AND-DROP */
+    .sched-card[draggable="true"] { cursor: grab; }
+    .sched-card.dragging { opacity: 0.45; border: 2px dashed var(--strava-orange); }
+    .sched-card.drag-over { border: 2px dashed var(--strava-blue); background: #f0f9ff; }
+    .day-move-select {
+      font-size: 0.72rem; font-weight: 600; color: var(--text-muted);
+      background: #fff; border: 1px solid var(--border-strong);
+      border-radius: 4px; padding: 2px 6px; cursor: pointer;
+    }
+    .pacer-box {
+      background: #18181b; color: #ffffff; border-radius: 10px;
+      padding: 20px; margin-bottom: 18px; border-left: 5px solid var(--strava-orange);
+    }
+    .pacer-timer-big { font-size: 2.6rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .pacer-progress-bg { height: 10px; background: #27272a; border-radius: 999px; overflow: hidden; margin: 12px 0; }
+    .pacer-progress-fill { height: 100%; background: var(--strava-orange); transition: width 0.3s linear; }
+    .pacer-step-pill {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 12px; border-radius: 6px; background: #27272a;
+      font-size: 0.82rem; margin-top: 6px;
+    }
+    .pacer-step-pill.active { background: #3f2216; border: 1px solid var(--strava-orange); }
+    .pacer-step-pill.done { opacity: 0.45; text-decoration: line-through; }
   </style>
 </head>
 <body>
@@ -1132,7 +1155,15 @@
         <span>Progressão Calculada por Sessão (Baseada no Seu Último Treino)</span>
       </div>
       <div class="schedule-grid" id="coachProgressionGrid"></div>
+      <div class="panel-box">
+        <h3>Periodização em Mesociclo (3:1) até a Data da Prova</h3>
+        <div id="coachMesocycleBox"></div>
+      </div>
 
+      <div class="panel-box">
+        <h3>Simulador de Ritmo de Prova por km (Baseado no seu VDOT)</h3>
+        <div id="racePaceCalculatorBox"></div>
+      </div>
       <div class="panel-box">
         <h3>Relatório Estruturado de Evolução &amp; Ganho/Perda de Ritmo por Categoria</h3>
         <div id="coachStructuredReportBox"></div>
@@ -1231,6 +1262,7 @@
         <button class="btn" onclick="goHomeFeed()">← Voltar para Início</button>
         <div style="display:flex; gap:8px; flex-wrap:wrap;" id="schedDetailActions"></div>
       </div>
+      <div id="livePacerPanel" class="hidden"></div>
       <div id="schedDetailContent"></div>
     </div>
 
@@ -1292,7 +1324,7 @@
 
           <div class="panel-box" id="detailZonesBox"></div>
           <div class="panel-box" id="detailIntervalsBox"></div>
-
+          <div class="panel-box hidden" id="detailManualLapsBox"></div>
           <div class="sub-grid-2">
             <div class="panel-box" style="margin-bottom:0;">
               <h3>Melhores Parciais &amp; Fadiga no Fechamento</h3>
@@ -1766,7 +1798,8 @@
       paceStream: stream,
       best400: r.best400 !== undefined ? r.best400 : est.best400,
       best1k: r.best1k !== undefined ? r.best1k : est.best1k,
-      routePoints: Array.isArray(r.routePoints || r.route_points) ? (r.routePoints || r.route_points) : []
+      routePoints: Array.isArray(r.routePoints || r.route_points) ? (r.routePoints || r.route_points) : [],
+      manualLaps: Array.isArray(r.manualLaps || r.manual_laps) ? (r.manualLaps || r.manual_laps) : []
     };
   }
 
@@ -1785,7 +1818,20 @@
   let leafletMapInstance = null;
   let leafletHoverMarker = null;
   let legendExpanded = false;
+  let draggedSlotIdx = null;
+  let raceSimDistKm = 5.0;
+  let raceSimStrategy = 'negative';
+  let livePacerState = { running: false, timerInterval: null, steps: [], currentStepIdx: 0, elapsedStepSec: 0 };
 
+  const ALL_WEEK_DAYS = [
+    { dow: 1, shortDay: 'Segunda-feira', label: 'Seg' },
+    { dow: 2, shortDay: 'Terça-feira', label: 'Ter' },
+    { dow: 3, shortDay: 'Quarta-feira', label: 'Qua' },
+    { dow: 4, shortDay: 'Quinta-feira', label: 'Qui' },
+    { dow: 5, shortDay: 'Sexta-feira', label: 'Sex' },
+    { dow: 6, shortDay: 'Sábado', label: 'Sáb' },
+    { dow: 0, shortDay: 'Domingo', label: 'Dom' }
+  ];
   function loadLocalRuns() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -1815,6 +1861,7 @@
 
   function runToDbRow(r) {
     return {
+      manual_laps: r.manualLaps || [],
       id: r.id,
       external_id: r.externalId || null,
       title: r.title,
@@ -1855,7 +1902,8 @@
       best400: row.best400,
       best1k: row.best1k,
       paceStream: row.pace_stream,
-      routePoints: row.route_points
+      routePoints: row.route_points,
+      manualLaps: row.manual_laps
     });
   }
 
@@ -2928,6 +2976,43 @@
     return `${d}/${m}`;
   }
 
+  function rescheduleSlotToDay(slotIdx, newDow) {
+    const curWeek = getWeekBoundsFromDateObj(new Date());
+    if (!weekLog[curWeek.key]) weekLog[curWeek.key] = {};
+    if (!weekLog[curWeek.key]._customDays) weekLog[curWeek.key]._customDays = {};
+    weekLog[curWeek.key]._customDays[slotIdx] = Number(newDow);
+
+    const activeDows = SLOT_DEFINITIONS.map(d => weekLog[curWeek.key]._customDays[d.slotIdx] ?? d.dayOfWeek)
+      .map(d => d === 0 ? 7 : d).sort((a, b) => a - b);
+    for (let i = 1; i < activeDows.length; i++) {
+      if (activeDows[i] - activeDows[i - 1] === 1) {
+        showToast('⚠️ Atenção: você deixou dois treinos em dias seguidos. Reduza o segundo treino para Zona 2 leve se sentir fadiga.', 8000);
+        break;
+      }
+    }
+    saveAllState([]);
+  }
+
+  function handleSlotDragStart(ev, slotIdx) {
+    draggedSlotIdx = slotIdx;
+    ev.currentTarget.classList.add('dragging');
+  }
+
+  function handleSlotDrop(ev, targetSlotIdx) {
+    ev.preventDefault();
+    ev.currentTarget.classList.remove('drag-over');
+    if (draggedSlotIdx === null || draggedSlotIdx === targetSlotIdx) return;
+    const curWeek = getWeekBoundsFromDateObj(new Date());
+    if (!weekLog[curWeek.key]) weekLog[curWeek.key] = {};
+    if (!weekLog[curWeek.key]._customDays) weekLog[curWeek.key]._customDays = {};
+    const custom = weekLog[curWeek.key]._customDays;
+    const dowA = custom[draggedSlotIdx] ?? SLOT_DEFINITIONS[draggedSlotIdx].dayOfWeek;
+    const dowB = custom[targetSlotIdx] ?? SLOT_DEFINITIONS[targetSlotIdx].dayOfWeek;
+    custom[draggedSlotIdx] = dowB;
+    custom[targetSlotIdx] = dowA;
+    draggedSlotIdx = null;
+    saveAllState([]);
+  }
   function getCurrentWeekSlotStates() {
     const now = new Date();
     const curWeek = getWeekBoundsFromDateObj(now);
@@ -2937,7 +3022,11 @@
     const workoutQueue = [schedule[0], schedule[1], schedule[2], schedule[3]];
     let queuePtr = 0;
 
-    const slots = SLOT_DEFINITIONS.map(def => {
+    const customDays = statusMap._customDays || {};
+    const slots = SLOT_DEFINITIONS.map(rawDef => {
+      const customDow = customDays[rawDef.slotIdx] !== undefined ? customDays[rawDef.slotIdx] : rawDef.dayOfWeek;
+      const dayMeta = ALL_WEEK_DAYS.find(x => x.dow === customDow) || { shortDay: rawDef.shortDay };
+      const def = { ...rawDef, dayOfWeek: customDow, shortDay: dayMeta.shortDay };
       const slotDateIso = getSlotDateIso(curWeek.monDate, def.dayOfWeek);
       const explicitStatus = statusMap[def.slotIdx] || null;
       const matchedRun = runs.find(r => r.date === slotDateIso) || null;
@@ -3269,11 +3358,13 @@
 
     document.getElementById('scheduleCardsGrid').innerHTML = weekState.slots.map((slot) => {
       const dateShort = formatShortBrDate(slot.slotDateIso);
+     const dragAttrs = `draggable="true" ondragstart="handleSlotDragStart(event, ${slot.slotIdx})" ondragover="event.preventDefault(); this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="handleSlotDrop(event, ${slot.slotIdx})"`;
+
       if (slot.status === 'skipped') {
         return `
-          <div class="sched-card is-skipped">
+          <div class="sched-card is-skipped" ${dragAttrs}>
             <div>
-              <div class="sched-top"><span class="sched-day">${escapeHtml(slot.shortDay)} · ${dateShort}</span><span class="badge badge-muted">PULADO</span></div>
+              <div class="sched-top"><span class="sched-day">${escapeHtml(slot.shortDay)} <select class="day-move-select" onchange="rescheduleSlotToDay(${slot.slotIdx}, this.value)" title="Mover treino de dia">${ALL_WEEK_DAYS.map(d => `<option value="${d.dow}" ${d.dow === slot.dayOfWeek ? 'selected' : ''}>${d.label}</option>`).join('')}</select>· ${dateShort}</span><span class="badge badge-muted">PULADO</span></div>
               <div style="margin-top:8px;"><span class="badge badge-warn">Treino postergado na fila</span></div>
             </div>
             <div><button class="btn btn-sm" onclick="setSlotStatus(${slot.slotIdx}, null)">↺ Reativar Dia</button></div>
@@ -3285,11 +3376,11 @@
       const isDone = slot.status === 'done';
       let cardStateClass = isDone ? 'is-done' : (slot.isToday ? 'is-today' : '');
 
-      return `
-        <div class="sched-card ${cardStateClass}">
+        return `
+        <div class="sched-card ${cardStateClass}" ${dragAttrs}>
           <div style="display:flex; flex-direction:column; gap:7px;">
             <div class="sched-top">
-              <span class="sched-day">${escapeHtml(slot.shortDay)} · ${dateShort}</span>
+              <span class="sched-day">${escapeHtml(slot.shortDay)} <select class="day-move-select" onchange="rescheduleSlotToDay(${slot.slotIdx}, this.value)" title="Mover treino de dia">${ALL_WEEK_DAYS.map(d => `<option value="${d.dow}" ${d.dow === slot.dayOfWeek ? 'selected' : ''}>${d.label}</option>`).join('')}</select> · ${dateShort}</span>
               ${isDone ? `<span class="badge badge-rod">✓ FEITO</span>` : (slot.isToday ? `<span class="badge badge-today">HOJE</span>` : `<span class="sched-window">${escapeHtml(slot.window)}</span>`)}
             </div>
             <div style="display:flex; gap:5px; flex-wrap:wrap;">
@@ -3323,7 +3414,204 @@
       overflowEl.innerHTML = `<div class="overflow-alert"><div><strong>Treino pendente na fila:</strong> ${names} ficou acumulado após o domingo.</div><button class="btn btn-sm" onclick="resetCurrentWeekStatuses()">Reiniciar Semana</button></div>`;
     } else overflowEl.innerHTML = '';
   }
+  // ============================================================
+  // LIVE PACER (VOZ + BIPES) & ROTINAS DE MOBILIDADE
+  // ============================================================
+  function playPacerBeep(freq = 880, durationMs = 220) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationMs / 1000);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + durationMs / 1000);
+    } catch (e) {}
+  }
 
+  function speakPacerText(text) {
+    try {
+      if (!('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'pt-BR';
+      utter.rate = 1.05;
+      window.speechSynthesis.speak(utter);
+    } catch (e) {}
+  }
+
+  function buildStructuredWorkoutBlocks(workout) {
+    const plan = evaluatePreWorkoutStrategy(workout);
+    if (plan.effectiveZone === 'overreach' || workout.category === 'Rodagem Regenerativa') {
+      return [
+        { name: 'Km 1 · Soltura Z2', distLabel: '1,0 km', paceLabel: '6:40 /km', durationSec: 400 },
+        { name: 'Km 2 · Cruzeiro Leve Z2', distLabel: '1,0 km', paceLabel: '6:35 /km', durationSec: 395 },
+        { name: 'Km 3 · Fechamento Z2', distLabel: '1,0 km', paceLabel: '6:35 /km', durationSec: 395 }
+      ];
+    }
+    if (workout.category === 'HIIT / Intervalado') {
+      return [
+        { name: 'Aquecimento Progressivo', distLabel: '1,0 km', paceLabel: '6:10 /km', durationSec: 370 },
+        { name: 'Tiro 1 (Forte)', distLabel: '600 m', paceLabel: '4:55 /km', durationSec: 177 },
+        { name: 'Recuperação 1', distLabel: '400 m', paceLabel: '6:15 /km', durationSec: 150 },
+        { name: 'Tiro 2 (Forte)', distLabel: '600 m', paceLabel: '4:55 /km', durationSec: 177 },
+        { name: 'Recuperação 2', distLabel: '400 m', paceLabel: '6:15 /km', durationSec: 150 },
+        { name: 'Tiro 3 (Forte)', distLabel: '600 m', paceLabel: '4:50 /km', durationSec: 174 },
+        { name: 'Desaquecimento', distLabel: '1,4 km', paceLabel: '6:15 /km', durationSec: 525 }
+      ];
+    }
+    if (workout.category === 'Rodagem Estável') {
+      return [
+        { name: 'Km 1 · Controle Inicial', distLabel: '1,0 km', paceLabel: '6:15 /km', durationSec: 375 },
+        { name: 'Km 2–3 · Cruzeiro Estável', distLabel: '2,0 km', paceLabel: '6:08 /km', durationSec: 736 },
+        { name: 'Km 4 · Sustentação Final', distLabel: '1,0 km', paceLabel: '6:05 /km', durationSec: 365 }
+      ];
+    }
+    return [
+      { name: 'Km 1 · Abertura Controlada', distLabel: '1,0 km', paceLabel: '6:00 /km', durationSec: 360 },
+      { name: 'Km 2 · Aceleração Gradual', distLabel: '1,0 km', paceLabel: '5:54 /km', durationSec: 354 },
+      { name: 'Km 3 · Fechamento Forte', distLabel: '1,0 km', paceLabel: '5:48 /km', durationSec: 348 }
+    ];
+  }
+
+  function startLivePacerForSchedule(schedId) {
+    const item = schedule.find(s => s.id === schedId);
+    if (!item) return;
+    stopLivePacer(false);
+    livePacerState.steps = buildStructuredWorkoutBlocks(item);
+    livePacerState.currentStepIdx = 0;
+    livePacerState.elapsedStepSec = 0;
+    const panel = document.getElementById('livePacerPanel');
+    if (panel) panel.classList.remove('hidden');
+    renderLivePacerUi();
+  }
+
+  function toggleLivePacer() {
+    if (livePacerState.running) {
+      clearInterval(livePacerState.timerInterval);
+      livePacerState.running = false;
+      renderLivePacerUi();
+      return;
+    }
+    const step = livePacerState.steps[livePacerState.currentStepIdx];
+    if (!step) return;
+    if (livePacerState.elapsedStepSec === 0) {
+      playPacerBeep(880, 260);
+      speakPacerText(`Iniciando ${step.name}. ${step.distLabel}, ritmo ${step.paceLabel.replace('/km', ' por quilômetro')}`);
+    }
+    livePacerState.running = true;
+    livePacerState.timerInterval = setInterval(() => {
+      livePacerState.elapsedStepSec++;
+      const cur = livePacerState.steps[livePacerState.currentStepIdx];
+      if (cur && livePacerState.elapsedStepSec >= cur.durationSec) {
+        nextLivePacerStep(true);
+      } else {
+        renderLivePacerUi();
+      }
+    }, 1000);
+    renderLivePacerUi();
+  }
+
+  function nextLivePacerStep(autoAdvance = false) {
+    if (livePacerState.currentStepIdx + 1 < livePacerState.steps.length) {
+      livePacerState.currentStepIdx++;
+      livePacerState.elapsedStepSec = 0;
+      const nextStep = livePacerState.steps[livePacerState.currentStepIdx];
+      playPacerBeep(1040, 320);
+      speakPacerText(`Próxima etapa: ${nextStep.name}. ${nextStep.distLabel}, ritmo ${nextStep.paceLabel.replace('/km', ' por quilômetro')}`);
+      renderLivePacerUi();
+    } else {
+      playPacerBeep(1200, 500);
+      speakPacerText('Treino concluído! Excelente trabalho.');
+      stopLivePacer(false);
+      showToast('Treino guiado finalizado! Não esqueça de marcar como Feito.', 7000);
+    }
+  }
+
+  function stopLivePacer(hidePanel = true) {
+    clearInterval(livePacerState.timerInterval);
+    livePacerState.running = false;
+    livePacerState.elapsedStepSec = 0;
+    if (hidePanel) {
+      const panel = document.getElementById('livePacerPanel');
+      if (panel) panel.classList.add('hidden');
+    } else {
+      renderLivePacerUi();
+    }
+  }
+
+  function renderLivePacerUi() {
+    const panel = document.getElementById('livePacerPanel');
+    if (!panel || !livePacerState.steps.length) return;
+    const idx = livePacerState.currentStepIdx;
+    const step = livePacerState.steps[idx];
+    const remSec = Math.max(0, step.durationSec - livePacerState.elapsedStepSec);
+    const pct = Math.min(100, Math.round((livePacerState.elapsedStepSec / (step.durationSec || 1)) * 100));
+
+    panel.innerHTML = `
+      <div class="pacer-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span class="badge badge-today">LIVE PACER · ETAPA ${idx + 1} DE ${livePacerState.steps.length}</span>
+          <button class="btn btn-sm" onclick="stopLivePacer(true)">✕ Fechar Guia</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; margin-top:10px;">
+          <div>
+            <div style="font-size:1.15rem; font-weight:700;">${escapeHtml(step.name)}</div>
+            <div style="font-size:0.86rem; color:#d4d4d8;">Alvo: <strong>${escapeHtml(step.distLabel)}</strong> · Ritmo: <strong style="color:#fb923c;">${escapeHtml(step.paceLabel)}</strong></div>
+          </div>
+          <div class="pacer-timer-big">${formatDuration(remSec)}</div>
+        </div>
+        <div class="pacer-progress-bg"><div class="pacer-progress-fill" style="width:${pct}%;"></div></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+          <button class="btn btn-primary" onclick="toggleLivePacer()">${livePacerState.running ? '⏸ Pausar' : '▶ Iniciar / Retomar Voz'}</button>
+          <button class="btn" onclick="nextLivePacerStep(false)">⏭ Avançar Etapa</button>
+        </div>
+        <div>
+          ${livePacerState.steps.map((st, i) => `
+            <div class="pacer-step-pill ${i === idx ? 'active' : (i < idx ? 'done' : '')}">
+              <span><strong>${i + 1}.</strong> ${escapeHtml(st.name)} (${escapeHtml(st.distLabel)})</span>
+              <span>${escapeHtml(st.paceLabel)}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function getMobilityRoutineForWorkout(category) {
+    if (category === 'HIIT / Intervalado') {
+      return {
+        title: 'Mobilidade Pré-HIIT (5 min)',
+        items: [
+          { name: 'Balanço de perna frontal e lateral', dose: '2 × 12 reps cada lado' },
+          { name: 'Dorsiflexão de tornozelo na parede', dose: '2 × 30s cada lado' },
+          { name: 'Skip baixo + elevação de joelhos', dose: '2 × 20 segundos' }
+        ]
+      };
+    }
+    if (category === 'Rodagem Regenerativa') {
+      return {
+        title: 'Soltura & Recuperação Pós-Treino (6 min)',
+        items: [
+          { name: 'Alongamento de panturrilha e sóleo', dose: '2 × 40s cada perna' },
+          { name: 'Mobilidade de quadril (90/90 sentado)', dose: '2 × 30s cada lado' },
+          { name: 'Liberação plantar com bolinha/garrafa', dose: '1 min cada pé' }
+        ]
+      };
+    }
+    return {
+      title: 'Ativação Articular Pré-Corrida (4 min)',
+      items: [
+        { name: 'Rotação de tornozelos e joelhos', dose: '10 giros para cada lado' },
+        { name: 'Afundo dinâmico com rotação de tronco', dose: '8 reps alternadas' },
+        { name: 'Marcha estacionária acelerada', dose: '45 segundos' }
+      ]
+    };
+  }
   function openScheduleDetail(schedId, targetDateIso = '') {
     const item = schedule.find(s => s.id === schedId);
     if (!item) return;
@@ -3334,9 +3622,12 @@
     const plan = evaluatePreWorkoutStrategy(item);
 
     document.getElementById('schedDetailActions').innerHTML = `
+      <button class="btn btn-success" onclick="startLivePacerForSchedule('${item.id}')">▶ Iniciar Guia Voz</button>
       <button class="btn" onclick="openEditScheduleModal('${item.id}')">Ajustar Metas</button>
       <button class="btn btn-primary" onclick="quickRegisterForCategory('${escapeHtml(item.category)}', 'gpx', '${targetDateIso}')">+ Lançar Este Treino</button>
     `;
+    const mob = getMobilityRoutineForWorkout(item.category);
+    const mobHtml = `<div class="report-item" style="border-left-color:var(--strava-green); margin-top:10px;"><strong>${escapeHtml(mob.title)}:</strong><br/>${mob.items.map(m => `• ${escapeHtml(m.name)} (${escapeHtml(m.dose)})`).join('<br/>')}</div>`;
 
     const stepsHtml = plan.adaptedSteps.map(st => `<div class="exec-step"><div class="exec-step-num">${escapeHtml(st.phase)}</div><div style="color:var(--text-main);">${escapeHtml(st.text)}</div></div>`).join('');
 
@@ -3421,6 +3712,7 @@
               <span class="badge ${plan.stateBadgeClass}">${escapeHtml(plan.lockedVolumeStr)}</span>
             </div>
             ${stepsHtml}
+            ${mobHtml}
           </div>
         </div>
       </div>
@@ -3560,12 +3852,39 @@
       splits.push({ km: splits.length + 1, distKm: Number((curSplitDist / 1000).toFixed(2)), paceSec: Math.round(curSplitSec / (curSplitDist / 1000)), elevM: Math.round(lastEle - curSplitStartEle) });
     }
 
+    const manualLaps = [];
+    const trksegs = Array.from(xml.getElementsByTagName('trkseg'));
+    if (trksegs.length > 1) {
+      trksegs.forEach((seg, idx) => {
+        const sPts = Array.from(seg.getElementsByTagName('trkpt')).map(pt => ({
+          lat: parseFloat(pt.getAttribute('lat')),
+          lon: parseFloat(pt.getAttribute('lon')),
+          time: pt.getElementsByTagName('time')[0] ? new Date(pt.getElementsByTagName('time')[0].textContent).getTime() : null
+        }));
+        let lapD = 0, lapT = 0;
+        for (let j = 1; j < sPts.length; j++) {
+          lapD += haversineMeters(sPts[j - 1].lat, sPts[j - 1].lon, sPts[j].lat, sPts[j].lon);
+          if (sPts[j - 1].time && sPts[j].time) lapT += Math.max(0, (sPts[j].time - sPts[j - 1].time) / 1000);
+        }
+        if (lapD >= 50 && lapT > 0) {
+          const paceSec = Math.round(lapT / (lapD / 1000));
+          manualLaps.push({
+            lap: idx + 1,
+            distM: Math.round(lapD),
+            timeSec: Math.round(lapT),
+            paceSec,
+            kind: paceSec <= 325 ? 'WORK' : 'RECOVERY'
+          });
+        }
+      });
+    }
+
     const elapsedSec = (points[0].time && points[points.length - 1].time) ? Math.max(Math.round(movingSec), Math.round((points[points.length - 1].time - points[0].time) / 1000)) : Math.round(movingSec);
     const distKm = Number((runDist / 1000).toFixed(2));
     return {
       gpxName, startTimeMs: points[0].time, distanceKm: distKm, movingTimeSec: Math.round(movingSec), elapsedTimeSec: elapsedSec,
       avgPaceSec: distKm > 0 ? Math.round(movingSec / distKm) : 0, elevationM: Math.round(elevGain), calories: Math.round(distKm * 86),
-      splits, best400: findBestEffortWindow(cumPts, 400), best1k: findBestEffortWindow(cumPts, 1000),
+      splits, manualLaps, best400: findBestEffortWindow(cumPts, 400), best1k: findBestEffortWindow(cumPts, 1000),
       paceStream: buildSmoothedStream(cumPts), routePoints: buildRoutePointsFromCumPts(cumPts)
     };
   }
@@ -3623,7 +3942,8 @@
       best400: currentGpxParsed.best400,
       best1k: currentGpxParsed.best1k,
       paceStream: currentGpxParsed.paceStream,
-      routePoints: currentGpxParsed.routePoints
+     routePoints: currentGpxParsed.routePoints,
+      manualLaps: currentGpxParsed.manualLaps || []
     });
     runs.unshift(newRun);
     await saveAllState([newRun]);
@@ -3958,7 +4278,80 @@
     await saveAllState([]);
     showToast('Volumes da agenda atualizados automaticamente conforme seu último treino!', 6000);
   }
+  function buildPeriodizedMesocycleWeeks() {
+    const curWeek = getWeekBoundsFromDateObj(new Date());
+    const [dy, dm, dd] = coachGoal.deadlineIso.split('-').map(Number);
+    const deadlineDt = new Date(dy, dm - 1, dd);
+    const diffWeeks = Math.max(2, Math.min(16, Math.ceil((deadlineDt - curWeek.monDate) / (1000 * 60 * 60 * 24 * 7))));
+    const baseWeeklyKm = 15.5;
+    const list = [];
 
+    for (let w = 0; w < diffWeeks; w++) {
+      const weekNum = w + 1;
+      const mon = new Date(curWeek.monDate.getFullYear(), curWeek.monDate.getMonth(), curWeek.monDate.getDate() + w * 7);
+      const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+      const label = `${formatShortBrDate(toLocalIsoDate(mon))} a ${formatShortBrDate(toLocalIsoDate(sun))}`;
+      const isTaper = weekNum === diffWeeks;
+      const isDeload = !isTaper && (weekNum % 4 === 0);
+
+      let phase = 'Base Aeróbica', badge = 'badge-cont';
+      let vol = baseWeeklyKm + w * 0.4;
+      if (isTaper) { phase = 'Polimento (Taper)'; badge = 'badge-rod'; vol = vol * 0.72; }
+      else if (isDeload) { phase = 'Descarga Regenerativa (3:1)'; badge = 'badge-warn'; vol = vol * 0.80; }
+      else if (weekNum > Math.ceil(diffWeeks * 0.6)) { phase = 'Pico Específico'; badge = 'badge-hiit'; }
+      else if (weekNum > Math.ceil(diffWeeks * 0.3)) { phase = 'Construção de Volume'; badge = 'badge-est'; }
+
+      list.push({ weekNum, label, phase, badge, volumeKm: Number(vol.toFixed(1)), isCurrent: w === 0 });
+    }
+    return list;
+  }
+
+  function setRaceSimConfig(distKm, strategy) {
+    if (distKm) raceSimDistKm = Number(distKm);
+    if (strategy) raceSimStrategy = strategy;
+    renderRacePaceCalculator();
+  }
+
+  function renderRacePaceCalculator() {
+    const box = document.getElementById('racePaceCalculatorBox');
+    if (!box) return;
+    const pred = computeVdotAndPredictions();
+    const totalSec = predictSecondsForMetersAndVdot(raceSimDistKm * 1000, pred.vdot);
+    const avgPaceSec = Math.round(totalSec / raceSimDistKm);
+    const fullKms = Math.ceil(raceSimDistKm);
+    const rows = [];
+
+    for (let k = 1; k <= fullKms; k++) {
+      const segDist = (k === fullKms && raceSimDistKm % 1 !== 0) ? (raceSimDistKm % 1) : 1.0;
+      let kmPace = avgPaceSec;
+      if (raceSimStrategy === 'negative' && fullKms > 1) {
+        const ratio = (k - 1) / (fullKms - 1);
+        kmPace = Math.round(avgPaceSec + 5 - ratio * 10);
+      }
+      rows.push({ km: k, segDist, kmPace, segTime: Math.round(kmPace * segDist) });
+    }
+
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          ${[3, 5, 10].map(d => `<button class="btn btn-sm ${raceSimDistKm === d ? 'btn-primary' : ''}" onclick="setRaceSimConfig(${d}, null)">Prova ${d} km</button>`).join('')}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="btn btn-sm ${raceSimStrategy === 'negative' ? 'btn-primary' : ''}" onclick="setRaceSimConfig(null, 'negative')">Split Negativo (Recomendado)</button>
+          <button class="btn btn-sm ${raceSimStrategy === 'even' ? 'btn-primary' : ''}" onclick="setRaceSimConfig(null, 'even')">Ritmo Constante</button>
+        </div>
+      </div>
+      <div class="report-item" style="margin-bottom:12px;">
+        <strong>Projeção VDOT ${fmtComma(pred.vdot.toFixed(1))}:</strong> Tempo total estimado de <strong>${formatDuration(totalSec)}</strong> (média de <strong>${formatPace(avgPaceSec)} /km</strong>).
+      </div>
+      <div style="overflow-x:auto;"><table class="clean-table">
+        <thead><tr><th>Parcial</th><th>Ritmo Alvo</th><th>Tempo do Km</th><th>Estratégia</th></tr></thead>
+        <tbody>
+          ${rows.map(r => `<tr><td><strong>Km ${r.km}</strong></td><td><strong>${formatPace(r.kmPace)} /km</strong></td><td>${formatDuration(r.segTime)}</td><td>${raceSimStrategy === 'negative' ? (r.km === 1 ? 'Segurar largada' : (r.km === fullKms ? 'Fechamento forte' : 'Progressão gradual')) : 'Ritmo uniforme'}</td></tr>`).join('')}
+        </tbody>
+      </table></div>
+    `;
+  }
   function renderCoachView() {
     const heroEl = document.getElementById('coachGoalHeroBox');
     const gridEl = document.getElementById('coachProgressionGrid');
@@ -4057,6 +4450,18 @@
         }).join('')}
       </tbody>
     </table></div>`;
+
+    const mesoBox = document.getElementById('coachMesocycleBox');
+    if (mesoBox) {
+      const weeks = buildPeriodizedMesocycleWeeks();
+      mesoBox.innerHTML = `<div style="overflow-x:auto;"><table class="clean-table">
+        <thead><tr><th>Semana</th><th>Período</th><th>Fase do Ciclo</th><th>Volume Alvo Semanal</th></tr></thead>
+        <tbody>
+          ${weeks.map(w => `<tr style="${w.isCurrent ? 'background:#fff8f5;' : ''}"><td><strong>Sem. ${w.weekNum}</strong> ${w.isCurrent ? '<span class="badge badge-today">ATUAL</span>' : ''}</td><td>${w.label}</td><td><span class="badge ${w.badge}">${w.phase}</span></td><td><strong>${fmtComma(w.volumeKm.toFixed(1))} km</strong></td></tr>`).join('')}
+        </tbody>
+      </table></div>`;
+    }
+    renderRacePaceCalculator();
   }
 
   function renderAll() {
@@ -4290,6 +4695,20 @@
     document.getElementById('chartAvgPaceLabel').textContent = `${avgPaceStr} /km`;
     document.getElementById('detailZonesBox').innerHTML = buildZonesCardHtml(runZones, 'Tempo por Zona de Ritmo (Z1 a Z5)', `Ritmo médio: ${avgPaceStr}/km`);
 
+    const lapsBox = document.getElementById('detailManualLapsBox');
+    if (lapsBox) {
+      if (run.manualLaps && run.manualLaps.length > 1) {
+        lapsBox.classList.remove('hidden');
+        lapsBox.innerHTML = `
+          <h3>Voltas Manuais Marcadas no Relógio (${run.manualLaps.length} laps)</h3>
+          <div style="overflow-x:auto;"><table class="clean-table"><thead><tr><th>Volta</th><th>Tipo</th><th>Distância</th><th>Tempo</th><th>Ritmo</th></tr></thead><tbody>
+            ${run.manualLaps.map(l => `<tr><td><strong>#${l.lap}</strong></td><td><span class="badge ${l.kind === 'WORK' ? 'badge-hiit' : 'badge-rod'}">${l.kind === 'WORK' ? 'Tiro / Esforço' : 'Recuperação'}</span></td><td>${l.distM} m</td><td>${formatDuration(l.timeSec)}</td><td><strong>${formatPace(l.paceSec)} /km</strong></td></tr>`).join('')}
+          </tbody></table></div>
+        `;
+      } else {
+        lapsBox.classList.add('hidden');
+      }
+    }
     const intervalsBox = document.getElementById('detailIntervalsBox');
     if (hiitData && (run.type === 'HIIT / Intervalado' || hiitData.reps.length >= 2)) {
       intervalsBox.classList.remove('hidden');
