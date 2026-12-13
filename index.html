@@ -966,6 +966,84 @@
       background: #fff; border: 1px solid var(--border-strong);
       border-radius: 4px; padding: 2px 6px; cursor: pointer;
     }
+    .workout-choice-select {
+      width: 100%;
+      font-size: 0.77rem;
+      font-weight: 700;
+      color: var(--text-main);
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 5px 8px;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .workout-choice-select:hover, .workout-choice-select:focus {
+      border-color: var(--strava-orange);
+      outline: none;
+    }
+    .sched-card.is-rest-slot {
+      background: #f8fafc;
+      border-style: dashed;
+      border-color: #cbd5e1;
+    }
+    .weekly-fatigue-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-left: 5px solid var(--strava-blue);
+      border-radius: 8px;
+      padding: 15px 18px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+    .weekly-fatigue-card.wf-light { border-left-color: var(--strava-green); background: #f8fdf9; }
+    .weekly-fatigue-card.wf-balanced { border-left-color: var(--strava-blue); }
+    .weekly-fatigue-card.wf-intense { border-left-color: #d97706; background: #fffdf7; }
+    .weekly-fatigue-card.wf-overload { border-left-color: var(--strava-red); background: #fff8f8; }
+    .wf-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .wf-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    @media (max-width: 960px) { .wf-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 560px) { .wf-grid { grid-template-columns: 1fr; } }
+    .wf-chip {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 11px;
+    }
+    .wf-chip-lbl {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .wf-chip-val {
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: var(--text-main);
+      margin-top: 2px;
+    }
+    .wf-chip-sub {
+      font-size: 0.73rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .wf-note {
+      font-size: 0.81rem;
+      color: var(--text-main);
+      line-height: 1.45;
+    }
     .pacer-box {
       background: #18181b; color: #ffffff; border-radius: 10px;
       padding: 20px; margin-bottom: 18px; border-left: 5px solid var(--strava-orange);
@@ -1052,6 +1130,7 @@
       </div>
       <div class="schedule-grid" id="scheduleCardsGrid"></div>
       <div id="scheduleOverflowContainer"></div>
+      <div id="weeklyFatigueProjectionBox"></div>
 
       <div class="section-heading">
         <span>Resumo de Volume, Previsão 5 km (Contínua vs. HIIT), Melhores Marcas &amp; Forma</span>
@@ -1112,6 +1191,7 @@
                 <th>Volume Total Mensal</th>
                 <th>Tempo Total</th>
                 <th>Ritmo Médio Mensal</th>
+                <th>Calorias (kcal)</th>
               </tr>
             </thead>
             <tbody id="monthlyHistoryTableBody"></tbody>
@@ -1476,7 +1556,7 @@
     localStorage.setItem(CHECKIN_KEY, JSON.stringify(saved));
     renderScheduleSection();
     if (lastOpenedSchedDetail.id && !document.getElementById('view-schedule-detail').classList.contains('hidden')) {
-      openScheduleDetail(lastOpenedSchedDetail.id, lastOpenedSchedDetail.dateIso);
+      openScheduleDetail(lastOpenedSchedDetail.id, lastOpenedSchedDetail.dateIso, lastOpenedSchedDetail.slotIdx ?? null);
     }
   }
 
@@ -1708,6 +1788,137 @@
     'Rodagem Estável': 'badge-est',
     'Progressivo': 'badge-prog'
   };
+
+  const PRESET_WORKOUT_TEMPLATES = {
+    'Contínuo Negativo': {
+      id: 'preset-cont',
+      category: 'Contínuo Negativo',
+      relatedCategories: ['Contínuo Negativo', 'Contínuo'],
+      title: 'Contínuo Controlado (Split Negativo)',
+      window: 'Manhã (~08h15)',
+      scenario: 'Pernas Descansadas & Fechamento Forte',
+      volumeTarget: '3,0 a 3,5 km',
+      paceTarget: 'Abrir 6:00 → Fechar 5:45–5:50 /km',
+      paceMinStr: '6:00',
+      paceMaxStr: '5:48',
+      rpeTarget: 'PSE 7',
+      objective: 'Corrigir a oscilação de ritmo com pernas descansadas e treinar fechamento forte.',
+      howToSteps: [
+        { phase: 'Km 1', text: 'Abertura disciplinada em 6:00/km aproveitando as pernas descansadas.' },
+        { phase: 'Km 2', text: 'Aceleração gradual (~5:52–5:55/km), mantendo cadência fluida.' },
+        { phase: 'Km 3–3,5', text: 'Fechamento forte atingindo 5:45–5:50/km (split negativo em PSE 7).' }
+      ],
+      contextNote: 'Utilize a caminhada prévia de 1,6 km como aquecimento articular.'
+    },
+    'HIIT / Intervalado': {
+      id: 'preset-hiit',
+      category: 'HIIT / Intervalado',
+      relatedCategories: ['HIIT / Intervalado', 'HIIT'],
+      title: 'HIIT / Intervalado (5 km)',
+      window: 'Após as 19h',
+      scenario: 'Potência Aeróbica & Tolerância ao Lactato',
+      volumeTarget: '5,0 km totais',
+      paceTarget: 'Tiros 4:45–5:05 /km · Recup. 6:10 /km',
+      paceMinStr: '4:45',
+      paceMaxStr: '5:05',
+      rpeTarget: 'PSE 8–9',
+      objective: 'Elevar potência aeróbica e tolerância ao lactato dosando os primeiros 3 km.',
+      howToSteps: [
+        { phase: 'Km 1', text: 'Aquecimento progressivo controlado entre 6:05 e 6:20/km.' },
+        { phase: 'Km 2–4', text: 'Tiros fortes de 400m a 1km (4:45 a 5:05/km) intercalados com recuperação ativa.' },
+        { phase: 'Km 5', text: 'Desaquecimento controlado entre 6:05 e 6:20/km.' }
+      ],
+      contextNote: 'Dose os primeiros 3 km para garantir energia nos tiros finais.'
+    },
+    'Rodagem Regenerativa': {
+      id: 'preset-rod',
+      category: 'Rodagem Regenerativa',
+      relatedCategories: ['Rodagem Regenerativa', 'Rodagem Leve'],
+      title: 'Rodagem Regenerativa (Zona 2)',
+      window: 'Após as 19h',
+      scenario: 'Recuperação Ativa & Baixo Estresse',
+      volumeTarget: '3,0 a 3,5 km',
+      paceTarget: '6:30 a 6:45 /km (PSE 4–5)',
+      paceMinStr: '6:30',
+      paceMaxStr: '6:45',
+      rpeTarget: 'PSE 4–5',
+      objective: 'Recuperação ativa e aumento do fluxo sanguíneo sem estresse neuromuscular.',
+      howToSteps: [
+        { phase: 'Km 1', text: 'Segure intencionalmente o ritmo próximo de 6:40–6:45/km.' },
+        { phase: 'Km 2', text: 'Mantenha cadência leve dentro da faixa 6:30 a 6:45/km (PSE 4–5).' },
+        { phase: 'Km 3–3,5', text: 'Feche estável dentro da Zona 2 sem sprint final.' }
+      ],
+      contextNote: 'Correr mais rápido que 6:30/km transforma o regenerativo em treino moderado.'
+    },
+    'Rodagem Estável': {
+      id: 'preset-est',
+      category: 'Rodagem Estável',
+      relatedCategories: ['Rodagem Estável'],
+      title: 'Rodagem Aeróbica Estável',
+      window: 'Antes das 10h',
+      scenario: 'Resistência Contínua Rumo aos 5 km',
+      volumeTarget: '4,0 a 5,0 km',
+      paceTarget: '6:05 a 6:15 /km (PSE 6)',
+      paceMinStr: '6:05',
+      paceMaxStr: '6:15',
+      rpeTarget: 'PSE 6',
+      objective: 'Ganho de resistência contínua rumo aos 5 km ininterruptos com ritmo uniforme.',
+      howToSteps: [
+        { phase: 'Km 1', text: 'Inicie controlado em 6:15/km para estabilizar a frequência cardíaca.' },
+        { phase: 'Km 2–3', text: 'Trave o ritmo de cruzeiro entre 6:05 e 6:15/km com oscilação mínima.' },
+        { phase: 'Km 4–5', text: 'Sustente o ritmo uniforme até completar 4,0 a 5,0 km sem desacelerar no fim.' }
+      ],
+      contextNote: 'Consolide volume contínuo mantendo queda de ritmo < 2% no último km.'
+    },
+    'Progressivo': {
+      id: 'preset-prog',
+      category: 'Progressivo',
+      relatedCategories: ['Progressivo'],
+      title: 'Corrida Progressiva (3 Estágios)',
+      window: 'Manhã ou Noite',
+      scenario: 'Controle de Ritmo & Resistência de Limiar',
+      volumeTarget: '3,5 a 4,5 km',
+      paceTarget: '6:20 → 6:00 → 5:45 /km (PSE 6–8)',
+      paceMinStr: '6:20',
+      paceMaxStr: '5:45',
+      rpeTarget: 'PSE 6–8',
+      objective: 'Ensinar o organismo a acelerar gradualmente sob fadiga acumulada.',
+      howToSteps: [
+        { phase: 'Terço 1', text: 'Saída confortável em ~6:15–6:20/km (Zona 2) para aquecer.' },
+        { phase: 'Terço 2', text: 'Acelere para ritmo constante de cruzeiro (~5:58–6:02/km).' },
+        { phase: 'Terço 3', text: 'Feche os últimos 1–1,5 km em ritmo forte (5:42–5:48/km) com postura firme.' }
+      ],
+      contextNote: 'Cada quilômetro deve ser ligeiramente mais rápido que o anterior.'
+    }
+  };
+
+  function getWorkoutTemplateByCategory(categoryName, slotIdx = 0) {
+    const fromSched = schedule.find(s => s.category === categoryName);
+    if (fromSched) return { ...fromSched };
+    if (PRESET_WORKOUT_TEMPLATES[categoryName]) {
+      return { ...PRESET_WORKOUT_TEMPLATES[categoryName], id: `preset-${slotIdx}-${categoryName}` };
+    }
+    return {
+      id: `custom-${slotIdx}-${categoryName}`,
+      category: categoryName,
+      relatedCategories: [categoryName],
+      title: `${categoryName} (Sessão Programada)`,
+      window: 'Horário Livre',
+      scenario: 'Treino Personalizado',
+      volumeTarget: '3,5 a 4,0 km',
+      paceTarget: '6:00 a 6:15 /km (PSE 6–7)',
+      paceMinStr: '6:00',
+      paceMaxStr: '6:15',
+      rpeTarget: 'PSE 6–7',
+      objective: `Desenvolver resistência específica na categoria ${categoryName}.`,
+      howToSteps: [
+        { phase: 'Km 1', text: 'Aquecimento progressivo em ritmo confortável (~6:15/km).' },
+        { phase: 'Miolo', text: 'Manter cadência firme e controlada dentro da zona alvo.' },
+        { phase: 'Final', text: 'Fechar estável sem queda brusca de ritmo.' }
+      ],
+      contextNote: 'Ajuste o volume conforme sua sensação muscular antes da largada.'
+    };
+  }
 
   function getBadgeClass(cat) { return CATEGORY_BADGES[cat] || 'badge-cont'; }
   function normalizeCategoryName(raw) {
@@ -2982,13 +3193,29 @@
     if (!weekLog[curWeek.key]._customDays) weekLog[curWeek.key]._customDays = {};
     weekLog[curWeek.key]._customDays[slotIdx] = Number(newDow);
 
-    const activeDows = SLOT_DEFINITIONS.map(d => weekLog[curWeek.key]._customDays[d.slotIdx] ?? d.dayOfWeek)
+    const customWorkouts = weekLog[curWeek.key]._customWorkouts || {};
+    const activeDows = SLOT_DEFINITIONS
+      .filter(d => customWorkouts[d.slotIdx] !== '__REST__' && weekLog[curWeek.key][d.slotIdx] !== 'skipped')
+      .map(d => weekLog[curWeek.key]._customDays[d.slotIdx] ?? d.dayOfWeek)
       .map(d => d === 0 ? 7 : d).sort((a, b) => a - b);
     for (let i = 1; i < activeDows.length; i++) {
       if (activeDows[i] - activeDows[i - 1] === 1) {
-        showToast('⚠️ Atenção: você deixou dois treinos em dias seguidos. Reduza o segundo treino para Zona 2 leve se sentir fadiga.', 8000);
+        showToast('⚠️ Atenção: você deixou dois treinos em dias seguidos. Veja abaixo o impacto atualizado na fadiga da semana.', 7000);
         break;
       }
+    }
+    saveAllState([]);
+  }
+
+  function changeSlotWorkoutChoice(slotIdx, choice) {
+    const curWeek = getWeekBoundsFromDateObj(new Date());
+    if (!weekLog[curWeek.key]) weekLog[curWeek.key] = {};
+    if (!weekLog[curWeek.key]._customWorkouts) weekLog[curWeek.key]._customWorkouts = {};
+    weekLog[curWeek.key]._customWorkouts[slotIdx] = choice;
+    if (choice === '__REST__') {
+      delete weekLog[curWeek.key][slotIdx];
+    } else if (weekLog[curWeek.key][slotIdx] === 'skipped') {
+      delete weekLog[curWeek.key][slotIdx];
     }
     saveAllState([]);
   }
@@ -3013,6 +3240,7 @@
     draggedSlotIdx = null;
     saveAllState([]);
   }
+
   function getCurrentWeekSlotStates() {
     const now = new Date();
     const curWeek = getWeekBoundsFromDateObj(now);
@@ -3023,28 +3251,270 @@
     let queuePtr = 0;
 
     const customDays = statusMap._customDays || {};
+    const customWorkouts = statusMap._customWorkouts || {};
+
     const slots = SLOT_DEFINITIONS.map(rawDef => {
       const customDow = customDays[rawDef.slotIdx] !== undefined ? customDays[rawDef.slotIdx] : rawDef.dayOfWeek;
       const dayMeta = ALL_WEEK_DAYS.find(x => x.dow === customDow) || { shortDay: rawDef.shortDay };
       const def = { ...rawDef, dayOfWeek: customDow, shortDay: dayMeta.shortDay };
       const slotDateIso = getSlotDateIso(curWeek.monDate, def.dayOfWeek);
       const explicitStatus = statusMap[def.slotIdx] || null;
+      const customChoice = customWorkouts[def.slotIdx] || null;
       const matchedRun = runs.find(r => r.date === slotDateIso) || null;
+
+      if (customChoice === '__REST__') {
+        queuePtr++;
+        return {
+          ...def,
+          slotDateIso,
+          isToday: slotDateIso === todayIso,
+          status: 'rest',
+          selectedCategory: '__REST__',
+          explicitStatus,
+          matchedRun: null,
+          assignedWorkout: null,
+          isPostponed: false,
+          originDay: null
+        };
+      }
+
       let effectiveStatus = 'pending';
       if (explicitStatus === 'skipped') effectiveStatus = 'skipped';
       else if (explicitStatus === 'done' || matchedRun) effectiveStatus = 'done';
 
       if (effectiveStatus === 'skipped') {
-        return { ...def, slotDateIso, isToday: slotDateIso === todayIso, status: 'skipped', explicitStatus, matchedRun: null, assignedWorkout: null, isPostponed: false, originDay: null };
+        const fallbackW = customChoice ? getWorkoutTemplateByCategory(customChoice, def.slotIdx) : (workoutQueue[queuePtr] || null);
+        return {
+          ...def,
+          slotDateIso,
+          isToday: slotDateIso === todayIso,
+          status: 'skipped',
+          selectedCategory: customChoice || (fallbackW ? fallbackW.category : '__REST__'),
+          explicitStatus,
+          matchedRun: null,
+          assignedWorkout: null,
+          isPostponed: false,
+          originDay: null
+        };
       } else {
-        const assigned = workoutQueue[queuePtr] || null;
-        const isPostponed = assigned && assigned.dayOfWeek !== def.dayOfWeek;
+        const defaultAssigned = workoutQueue[queuePtr] || null;
+        const assigned = customChoice ? getWorkoutTemplateByCategory(customChoice, def.slotIdx) : defaultAssigned;
+        const isPostponed = !customChoice && assigned && assigned.dayOfWeek !== def.dayOfWeek;
         const originDay = isPostponed ? assigned.shortDay : null;
         queuePtr++;
-        return { ...def, slotDateIso, isToday: slotDateIso === todayIso, status: effectiveStatus, explicitStatus, matchedRun, assignedWorkout: assigned, isPostponed, originDay };
+        return {
+          ...def,
+          slotDateIso,
+          isToday: slotDateIso === todayIso,
+          status: effectiveStatus,
+          selectedCategory: assigned ? assigned.category : '__REST__',
+          explicitStatus,
+          matchedRun,
+          assignedWorkout: assigned,
+          isPostponed,
+          originDay
+        };
       }
     });
     return { curWeek, todayIso, slots, unscheduledWorkouts: workoutQueue.slice(queuePtr) };
+  }
+
+  function computeRunTss(r) {
+    const mins = (r.movingTimeSec || 0) / 60;
+    const rpe = r.rpe || 6;
+    const intensityBonus = r.type === 'HIIT / Intervalado' ? 1.18 : (r.type === 'Contínuo Negativo' ? 1.08 : (r.type === 'Progressivo' ? 1.05 : 1.0));
+    return Math.round(mins * rpe * 0.42 * intensityBonus);
+  }
+
+  function estimateWorkoutAvgKm(w) {
+    if (!w) return 0;
+    const { floor, ceiling } = parseVolumeRange(w.volumeTarget);
+    return Number(((floor + ceiling) / 2).toFixed(2));
+  }
+
+  function estimateWorkoutTss(w) {
+    if (!w) return 0;
+    const avgKm = estimateWorkoutAvgKm(w);
+    const openSec = parseTimeStr(w.paceMinStr) || 365;
+    const closeSec = parseTimeStr(w.paceMaxStr) || openSec;
+    let avgPaceSec = (openSec + closeSec) / 2;
+    if (w.category === 'HIIT / Intervalado' && avgPaceSec < 320) {
+      avgPaceSec = 350;
+    }
+    const mins = (avgKm * avgPaceSec) / 60;
+    const rpeNums = (String(w.rpeTarget || '').match(/\d+[.,]?\d*/g) || []).map(n => parseFloat(n.replace(',', '.')));
+    const rpe = rpeNums.length ? (rpeNums.reduce((a, b) => a + b, 0) / rpeNums.length) : 6.5;
+    const intensityBonus = w.category === 'HIIT / Intervalado' ? 1.18 : (w.category === 'Contínuo Negativo' ? 1.08 : (w.category === 'Progressivo' ? 1.05 : 1.0));
+    return Math.max(8, Math.round(mins * rpe * 0.42 * intensityBonus));
+  }
+
+  function getWeekStartPmcBaseline(weekStartIso) {
+    const loadByDate = new Map();
+    runs.forEach(r => {
+      if (r.date < weekStartIso) {
+        loadByDate.set(r.date, (loadByDate.get(r.date) || 0) + computeRunTss(r));
+      }
+    });
+    const [y, m, d] = weekStartIso.split('-').map(Number);
+    const monDate = new Date(y, m - 1, d);
+    let ctl = 18, atl = 18;
+    for (let i = 75; i >= 1; i--) {
+      const dt = new Date(monDate.getFullYear(), monDate.getMonth(), monDate.getDate() - i);
+      const iso = toLocalIsoDate(dt);
+      const dailyLoad = loadByDate.get(iso) || 0;
+      ctl = ctl + (dailyLoad - ctl) * (1 / 42);
+      atl = atl + (dailyLoad - atl) * (1 / 7);
+    }
+    return { ctl, atl, tsb: ctl - atl };
+  }
+
+  function renderWeeklyFatigueProjection() {
+    const box = document.getElementById('weeklyFatigueProjectionBox');
+    if (!box) return;
+
+    const weekState = getCurrentWeekSlotStates();
+    const activeSlots = weekState.slots.filter(s => s.status !== 'rest' && s.status !== 'skipped' && s.assignedWorkout);
+    const restCount = 7 - activeSlots.length;
+
+    const now = new Date();
+    const prevWeek = getWeekBoundsFromDateObj(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7));
+    const prevWeekRuns = runs.filter(r => r.date >= prevWeek.startIso && r.date <= prevWeek.endIso);
+    const prevWeekTss = prevWeekRuns.reduce((acc, r) => acc + computeRunTss(r), 0);
+
+    const baseline = getWeekStartPmcBaseline(weekState.curWeek.startIso);
+    let simCtl = baseline.ctl;
+    let simAtl = baseline.atl;
+    let minTsb = baseline.tsb;
+    let minTsbDayName = 'Segunda';
+
+    const weekOrder = [
+      { dow: 1, name: 'Segunda' },
+      { dow: 2, name: 'Terça' },
+      { dow: 3, name: 'Quarta' },
+      { dow: 4, name: 'Quinta' },
+      { dow: 5, name: 'Sexta' },
+      { dow: 6, name: 'Sábado' },
+      { dow: 0, name: 'Domingo' }
+    ];
+
+    let totalWeekKm = 0;
+    let totalWeekTss = 0;
+    const tssByDow = new Map();
+    const intenseByDow = new Map();
+    const highIntensityCats = new Set(['HIIT / Intervalado', 'Contínuo Negativo', 'Progressivo']);
+
+    activeSlots.forEach(slot => {
+      const w = slot.assignedWorkout;
+      const km = slot.matchedRun ? slot.matchedRun.distanceKm : estimateWorkoutAvgKm(w);
+      const tss = slot.matchedRun ? computeRunTss(slot.matchedRun) : estimateWorkoutTss(w);
+      totalWeekKm += km;
+      totalWeekTss += tss;
+      tssByDow.set(slot.dayOfWeek, (tssByDow.get(slot.dayOfWeek) || 0) + tss);
+      if (highIntensityCats.has(w.category)) {
+        intenseByDow.set(slot.dayOfWeek, (intenseByDow.get(slot.dayOfWeek) || 0) + 1);
+      }
+    });
+
+    weekOrder.forEach(d => {
+      const dayTss = tssByDow.get(d.dow) || 0;
+      simCtl = simCtl + (dayTss - simCtl) * (1 / 42);
+      simAtl = simAtl + (dayTss - simAtl) * (1 / 7);
+      const dayTsb = simCtl - simAtl;
+      if (dayTsb < minTsb) {
+        minTsb = dayTsb;
+        minTsbDayName = d.name;
+      }
+    });
+
+    const endTsb = simCtl - simAtl;
+    const deltaTsb = endTsb - baseline.tsb;
+
+    const backToBackPairs = [];
+    const backToBackIntensePairs = [];
+    for (let i = 0; i < weekOrder.length - 1; i++) {
+      const cur = weekOrder[i];
+      const nxt = weekOrder[i + 1];
+      if ((tssByDow.get(cur.dow) || 0) > 0 && (tssByDow.get(nxt.dow) || 0) > 0) {
+        backToBackPairs.push(`${cur.name.slice(0, 3)} + ${nxt.name.slice(0, 3)}`);
+        if ((intenseByDow.get(cur.dow) || 0) > 0 && (intenseByDow.get(nxt.dow) || 0) > 0) {
+          backToBackIntensePairs.push(`${cur.name.slice(0, 3)} + ${nxt.name.slice(0, 3)}`);
+        }
+      }
+    }
+
+    let cardClass = 'wf-balanced';
+    let badgeClass = 'badge-cont';
+    let badgeText = 'Semana Equilibrada';
+    let guidanceText = 'Distribuição bem dosada entre estímulo e recuperação. A carga semanal mantém sua evolução aeróbica sem gerar fadiga excessiva no fechamento de domingo.';
+
+    if (activeSlots.length === 0) {
+      cardClass = 'wf-light';
+      badgeClass = 'badge-rod';
+      badgeText = 'Semana 100% Descanso / Polimento';
+      guidanceText = 'Todos os slots estão como descanso. Excelente para recuperação total ou semana regenerativa antes de um teste de 5 km.';
+    } else if (minTsb < -25 || backToBackIntensePairs.length > 0 || (prevWeekTss > 0 && totalWeekTss > prevWeekTss * 1.35)) {
+      cardClass = 'wf-overload';
+      badgeClass = 'badge-danger';
+      badgeText = 'Semana Muito Intensa · Risco de Fadiga Alta';
+      if (backToBackIntensePairs.length > 0) {
+        guidanceText = `Atenção: você posicionou treinos intensos em dias seguidos (${backToBackIntensePairs.join(', ')}), levando o pico de fadiga para TSB ${fmtComma(minTsb.toFixed(1))} (${minTsbDayName}). Considere intercalar um dia de descanso ou trocar um deles por Rodagem Regenerativa.`;
+      } else {
+        guidanceText = `Carga semanal projetada em ${totalWeekTss} TSS com pico de fadiga TSB ${fmtComma(minTsb.toFixed(1))} (${minTsbDayName}). Monitore a sensação muscular e priorize o sono e hidratação.`;
+      }
+    } else if (minTsb < -12 || totalWeekTss >= 115 || (prevWeekTss > 0 && totalWeekTss > prevWeekTss * 1.12)) {
+      cardClass = 'wf-intense';
+      badgeClass = 'badge-warn';
+      badgeText = 'Semana Mais Intensa (Carga Produtiva)';
+      guidanceText = `Esta organização torna a semana mais exigente (${totalWeekTss} TSS · pico de fadiga TSB ${fmtComma(minTsb.toFixed(1))} na ${minTsbDayName}). Ótimo estímulo de ganho aeróbico desde que o ritmo regenerativo seja respeitado.`;
+    } else if (endTsb >= 2 || activeSlots.length <= 2 || (prevWeekTss > 0 && totalWeekTss < prevWeekTss * 0.85)) {
+      cardClass = 'wf-light';
+      badgeClass = 'badge-rod';
+      badgeText = 'Semana Mais Leve / Regenerativa';
+      guidanceText = `Com ${activeSlots.length} sessão(ões) e ${restCount} dia(s) livre(s), sua forma sobe para TSB ${endTsb > 0 ? '+' : ''}${fmtComma(endTsb.toFixed(1))} no domingo — ideal para consolidar adaptações e chegar com pernas frescas.`;
+    }
+
+    let loadCompSub = prevWeekTss > 0
+      ? `${totalWeekTss >= prevWeekTss ? '+' : ''}${Math.round(((totalWeekTss - prevWeekTss) / prevWeekTss) * 100)}% vs. sem. passada (${prevWeekTss} TSS)`
+      : 'Carga estimada (TSS)';
+
+    const distSummary = backToBackPairs.length
+      ? `${backToBackPairs.length} par(es) seguido(s): ${backToBackPairs.join(', ')}`
+      : 'Sem treinos em dias seguidos';
+
+    box.innerHTML = `
+      <div class="weekly-fatigue-card ${cardClass}">
+        <div class="wf-header">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:0.93rem;">Simulação de Fadiga na Organização Atual da Semana</strong>
+            <span class="badge ${badgeClass}">${badgeText}</span>
+          </div>
+          <span style="font-size:0.75rem; color:var(--text-muted);">Atualiza simultaneamente ao mover dias, trocar treinos ou deixar descanso</span>
+        </div>
+        <div class="wf-grid">
+          <div class="wf-chip">
+            <div class="wf-chip-lbl">Sessões Programadas</div>
+            <div class="wf-chip-val">${activeSlots.length} treino(s) · ${restCount} descanso(s)</div>
+            <div class="wf-chip-sub">Na semana (${weekState.curWeek.label})</div>
+          </div>
+          <div class="wf-chip">
+            <div class="wf-chip-lbl">Volume &amp; Carga Projetada</div>
+            <div class="wf-chip-val">${fmtComma(totalWeekKm.toFixed(1))} km · ${totalWeekTss} TSS</div>
+            <div class="wf-chip-sub">${loadCompSub}</div>
+          </div>
+          <div class="wf-chip">
+            <div class="wf-chip-lbl">Forma Projetada (Domingo)</div>
+            <div class="wf-chip-val" style="color:${endTsb >= 0 ? 'var(--strava-green)' : 'var(--text-main)'};">TSB ${endTsb > 0 ? '+' : ''}${fmtComma(endTsb.toFixed(1))}</div>
+            <div class="wf-chip-sub">Variação: ${deltaTsb > 0 ? '+' : ''}${fmtComma(deltaTsb.toFixed(1))} · Pico fadiga: ${fmtComma(minTsb.toFixed(1))} (${minTsbDayName})</div>
+          </div>
+          <div class="wf-chip">
+            <div class="wf-chip-lbl">Espaçamento dos Dias</div>
+            <div class="wf-chip-val" style="font-size:0.86rem;">${backToBackPairs.length ? `${backToBackPairs.length} sequência(s)` : 'Recuperação Intercalada'}</div>
+            <div class="wf-chip-sub">${escapeHtml(distSummary)}</div>
+          </div>
+        </div>
+        <div class="wf-note"><strong>Diagnóstico da Semana:</strong> ${escapeHtml(guidanceText)}</div>
+      </div>
+    `;
   }
 
   function setSlotStatus(slotIdx, newStatus) {
@@ -3248,9 +3718,20 @@
     `;
   }
 
-  function openEditScheduleModal(schedId) {
-    const item = schedule.find(s => s.id === schedId);
+  function openEditScheduleModal(schedId, slotIdx = null) {
+    let item = schedule.find(s => s.id === schedId);
+    if (!item && slotIdx !== null) {
+      const weekState = getCurrentWeekSlotStates();
+      item = weekState.slots[slotIdx]?.assignedWorkout || null;
+    }
     if (!item) return;
+    if (!schedule.some(s => s.id === item.id)) {
+      const existingByCat = schedule.find(s => s.category === item.category);
+      if (existingByCat) item = existingByCat;
+      else {
+        schedule.push(item);
+      }
+    }
     document.getElementById('editSchedId').value = item.id;
     document.getElementById('editSchedModalTitle').textContent = `Ajustar Metas — ${item.shortDay}`;
     document.getElementById('editSchedTitle').value = item.title;
@@ -3301,7 +3782,7 @@
     const { fullDatePt, weekState, todaySlot } = getTodayInfo();
     const bannerEl = document.getElementById('todayBannerContainer');
 
-    if (todaySlot) {
+    if (todaySlot && todaySlot.status !== 'rest') {
       if (todaySlot.status === 'skipped') {
         bannerEl.innerHTML = `
           <div class="today-banner" style="border-left-color:#d97706;">
@@ -3334,13 +3815,13 @@
                    <button class="btn btn-warn" onclick="setSlotStatus(${todaySlot.slotIdx}, 'skipped')">↷ Não treinei</button>`
                 : `<button class="btn" onclick="setSlotStatus(${todaySlot.slotIdx}, null)">Desfazer</button>`
               }
-              <button class="btn btn-primary" onclick="openScheduleDetail('${w.id}', '${todaySlot.slotDateIso}')">Como Fazer →</button>
+              <button class="btn btn-primary" onclick="openScheduleDetail('${w.id}', '${todaySlot.slotDateIso}', ${todaySlot.slotIdx})">Como Fazer →</button>
             </div>
           </div>
         `;
       }
     } else {
-      const nextSlot = weekState.slots.find(s => s.status === 'pending' && s.assignedWorkout) || weekState.slots[0];
+      const nextSlot = weekState.slots.find(s => s.status === 'pending' && s.assignedWorkout) || weekState.slots.find(s => s.assignedWorkout) || null;
       const wNext = nextSlot?.assignedWorkout;
       const preWorkoutNextHtml = wNext ? buildPreWorkoutBannerHtml(wNext) : '';
       bannerEl.innerHTML = `
@@ -3348,24 +3829,54 @@
           <div style="flex:1; min-width:260px;">
             <div class="today-pill" style="background:#e6f4fb; color:#0b6fa4;">Hoje · ${escapeHtml(fullDatePt)}</div>
             <div class="today-title">Dia de Descanso / Recuperação</div>
-            <div class="today-sub">Próximo treino: <strong>${escapeHtml(nextSlot.shortDay)} (${formatShortBrDate(nextSlot.slotDateIso)}) — ${escapeHtml(wNext ? wNext.title : '')}</strong></div>
+            <div class="today-sub">${nextSlot && wNext ? `Próximo treino: <strong>${escapeHtml(nextSlot.shortDay)} (${formatShortBrDate(nextSlot.slotDateIso)}) — ${escapeHtml(wNext.title)}</strong>` : 'Nenhum treino ativo pendente nesta semana.'}</div>
             ${preWorkoutNextHtml}
           </div>
-          ${wNext ? `<button class="btn" onclick="openScheduleDetail('${wNext.id}', '${nextSlot.slotDateIso}')">Ver Próximo Treino →</button>` : ''}
+          ${wNext ? `<button class="btn" onclick="openScheduleDetail('${wNext.id}', '${nextSlot.slotDateIso}', ${nextSlot.slotIdx})">Ver Próximo Treino →</button>` : ''}
         </div>
       `;
     }
 
+    const allCats = getAllCategories();
+    const buildWorkoutSelectorHtml = (slot) => {
+      const optionsHtml = [
+        `<option value="__REST__" ${slot.selectedCategory === '__REST__' ? 'selected' : ''}>— Descanso (Vazio) —</option>`,
+        ...allCats.map(c => `<option value="${escapeHtml(c)}" ${slot.selectedCategory === c ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+      ].join('');
+      return `<select class="workout-choice-select" onchange="changeSlotWorkoutChoice(${slot.slotIdx}, this.value)" title="Escolher categoria de treino ou deixar vazio como descanso">${optionsHtml}</select>`;
+    };
+
     document.getElementById('scheduleCardsGrid').innerHTML = weekState.slots.map((slot) => {
       const dateShort = formatShortBrDate(slot.slotDateIso);
-     const dragAttrs = `draggable="true" ondragstart="handleSlotDragStart(event, ${slot.slotIdx})" ondragover="event.preventDefault(); this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="handleSlotDrop(event, ${slot.slotIdx})"`;
+      const dragAttrs = `draggable="true" ondragstart="handleSlotDragStart(event, ${slot.slotIdx})" ondragover="event.preventDefault(); this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="handleSlotDrop(event, ${slot.slotIdx})"`;
+      const daySelectHtml = `<select class="day-move-select" onchange="rescheduleSlotToDay(${slot.slotIdx}, this.value)" title="Mover treino de dia">${ALL_WEEK_DAYS.map(d => `<option value="${d.dow}" ${d.dow === slot.dayOfWeek ? 'selected' : ''}>${d.label}</option>`).join('')}</select>`;
+
+      if (slot.status === 'rest') {
+        return `
+          <div class="sched-card is-rest-slot ${slot.isToday ? 'is-today' : ''}" ${dragAttrs}>
+            <div style="display:flex; flex-direction:column; gap:7px;">
+              <div class="sched-top">
+                <span class="sched-day">${escapeHtml(slot.shortDay)} ${daySelectHtml} · ${dateShort}</span>
+                ${slot.isToday ? `<span class="badge badge-today">HOJE</span>` : `<span class="badge badge-muted">DESCANSO</span>`}
+              </div>
+              ${buildWorkoutSelectorHtml(slot)}
+              <div class="sched-name" style="color:var(--text-muted); cursor:default;">Dia Livre / Recuperação</div>
+              <div class="sched-target" style="background:#f1f5f9; color:var(--text-muted);">0,0 km · 0 TSS<br/><span style="font-weight:500; font-size:0.76rem;">Slot vazio configurado como descanso</span></div>
+            </div>
+            <div class="sched-footer">
+              <span style="font-size:0.74rem; color:var(--text-muted);">Selecione um treino acima para ativar</span>
+            </div>
+          </div>
+        `;
+      }
 
       if (slot.status === 'skipped') {
         return `
           <div class="sched-card is-skipped" ${dragAttrs}>
-            <div>
-              <div class="sched-top"><span class="sched-day">${escapeHtml(slot.shortDay)} <select class="day-move-select" onchange="rescheduleSlotToDay(${slot.slotIdx}, this.value)" title="Mover treino de dia">${ALL_WEEK_DAYS.map(d => `<option value="${d.dow}" ${d.dow === slot.dayOfWeek ? 'selected' : ''}>${d.label}</option>`).join('')}</select>· ${dateShort}</span><span class="badge badge-muted">PULADO</span></div>
-              <div style="margin-top:8px;"><span class="badge badge-warn">Treino postergado na fila</span></div>
+            <div style="display:flex; flex-direction:column; gap:7px;">
+              <div class="sched-top"><span class="sched-day">${escapeHtml(slot.shortDay)} ${daySelectHtml} · ${dateShort}</span><span class="badge badge-muted">PULADO</span></div>
+              ${buildWorkoutSelectorHtml(slot)}
+              <div style="margin-top:4px;"><span class="badge badge-warn">Treino postergado na fila</span></div>
             </div>
             <div><button class="btn btn-sm" onclick="setSlotStatus(${slot.slotIdx}, null)">↺ Reativar Dia</button></div>
           </div>
@@ -3376,18 +3887,19 @@
       const isDone = slot.status === 'done';
       let cardStateClass = isDone ? 'is-done' : (slot.isToday ? 'is-today' : '');
 
-        return `
+      return `
         <div class="sched-card ${cardStateClass}" ${dragAttrs}>
           <div style="display:flex; flex-direction:column; gap:7px;">
             <div class="sched-top">
-              <span class="sched-day">${escapeHtml(slot.shortDay)} <select class="day-move-select" onchange="rescheduleSlotToDay(${slot.slotIdx}, this.value)" title="Mover treino de dia">${ALL_WEEK_DAYS.map(d => `<option value="${d.dow}" ${d.dow === slot.dayOfWeek ? 'selected' : ''}>${d.label}</option>`).join('')}</select> · ${dateShort}</span>
+              <span class="sched-day">${escapeHtml(slot.shortDay)} ${daySelectHtml} · ${dateShort}</span>
               ${isDone ? `<span class="badge badge-rod">✓ FEITO</span>` : (slot.isToday ? `<span class="badge badge-today">HOJE</span>` : `<span class="sched-window">${escapeHtml(slot.window)}</span>`)}
             </div>
+            ${buildWorkoutSelectorHtml(slot)}
             <div style="display:flex; gap:5px; flex-wrap:wrap;">
               <span class="badge ${getBadgeClass(w.category)}">${escapeHtml(w.category)}</span>
               ${slot.isPostponed ? `<span class="badge badge-warn">↷ De ${escapeHtml(slot.originDay)}</span>` : ''}
             </div>
-            <div class="sched-name" onclick="openScheduleDetail('${w.id}', '${slot.slotDateIso}')">${escapeHtml(w.title)}</div>
+            <div class="sched-name" onclick="openScheduleDetail('${w.id}', '${slot.slotDateIso}', ${slot.slotIdx})">${escapeHtml(w.title)}</div>
             <div class="sched-target">${escapeHtml(w.volumeTarget)}<br/><span style="font-weight:500; font-size:0.76rem; color:var(--text-muted);">${escapeHtml(w.paceTarget)}</span></div>
           </div>
           <div style="display:flex; flex-direction:column; gap:8px;">
@@ -3400,8 +3912,8 @@
               }
             </div>
             <div class="sched-footer">
-              <span class="sched-link" onclick="openScheduleDetail('${w.id}', '${slot.slotDateIso}')">Como fazer →</span>
-              <button class="btn btn-sm" onclick="openEditScheduleModal('${w.id}')">Editar</button>
+              <span class="sched-link" onclick="openScheduleDetail('${w.id}', '${slot.slotDateIso}', ${slot.slotIdx})">Como fazer →</span>
+              <button class="btn btn-sm" onclick="openEditScheduleModal('${w.id}', ${slot.slotIdx})">Editar</button>
             </div>
           </div>
         </div>
@@ -3413,6 +3925,8 @@
       const names = weekState.unscheduledWorkouts.map(w => `<strong>${escapeHtml(w.title)}</strong>`).join(', ');
       overflowEl.innerHTML = `<div class="overflow-alert"><div><strong>Treino pendente na fila:</strong> ${names} ficou acumulado após o domingo.</div><button class="btn btn-sm" onclick="resetCurrentWeekStatuses()">Reiniciar Semana</button></div>`;
     } else overflowEl.innerHTML = '';
+
+    renderWeeklyFatigueProjection();
   }
   // ============================================================
   // LIVE PACER (VOZ + BIPES) & ROTINAS DE MOBILIDADE
@@ -3478,8 +3992,11 @@
     ];
   }
 
-  function startLivePacerForSchedule(schedId) {
-    const item = schedule.find(s => s.id === schedId);
+  function startLivePacerForSchedule(schedId, slotIdx = null) {
+    let item = schedule.find(s => s.id === schedId);
+    if (!item && slotIdx !== null) {
+      item = getCurrentWeekSlotStates().slots[slotIdx]?.assignedWorkout || null;
+    }
     if (!item) return;
     stopLivePacer(false);
     livePacerState.steps = buildStructuredWorkoutBlocks(item);
@@ -3612,18 +4129,26 @@
       ]
     };
   }
-  function openScheduleDetail(schedId, targetDateIso = '') {
-    const item = schedule.find(s => s.id === schedId);
+  function openScheduleDetail(schedId, targetDateIso = '', slotIdx = null) {
+    let item = schedule.find(s => s.id === schedId);
+    let slotObj = null;
+    if (slotIdx !== null) {
+      slotObj = getCurrentWeekSlotStates().slots[slotIdx] || null;
+      if (!item && slotObj) item = slotObj.assignedWorkout;
+    }
     if (!item) return;
-    lastOpenedSchedDetail = { id: schedId, dateIso: targetDateIso };
+    lastOpenedSchedDetail = { id: schedId, dateIso: targetDateIso, slotIdx };
     const { dow } = getTodayInfo();
-    const isToday = item.dayOfWeek === dow;
+    const effectiveDow = slotObj ? slotObj.dayOfWeek : item.dayOfWeek;
+    const effectiveDayName = slotObj ? slotObj.shortDay : (item.shortDay || 'Sessão');
+    const effectiveWindow = slotObj ? slotObj.window : (item.window || 'Horário Livre');
+    const isToday = effectiveDow === dow;
     const pastRuns = runs.filter(r => (item.relatedCategories || [item.category]).includes(r.type) || r.type === item.category);
     const plan = evaluatePreWorkoutStrategy(item);
 
     document.getElementById('schedDetailActions').innerHTML = `
-      <button class="btn btn-success" onclick="startLivePacerForSchedule('${item.id}')">▶ Iniciar Guia Voz</button>
-      <button class="btn" onclick="openEditScheduleModal('${item.id}')">Ajustar Metas</button>
+      <button class="btn btn-success" onclick="startLivePacerForSchedule('${item.id}', ${slotIdx !== null ? slotIdx : 'null'})">▶ Iniciar Guia Voz</button>
+      <button class="btn" onclick="openEditScheduleModal('${item.id}', ${slotIdx !== null ? slotIdx : 'null'})">Ajustar Metas</button>
       <button class="btn btn-primary" onclick="quickRegisterForCategory('${escapeHtml(item.category)}', 'gpx', '${targetDateIso}')">+ Lançar Este Treino</button>
     `;
     const mob = getMobilityRoutineForWorkout(item.category);
@@ -3682,6 +4207,7 @@
               <div class="feed-stat"><div class="fs-label">Distância</div><div class="fs-val">${fmtComma(r.distanceKm.toFixed(2))} km</div></div>
               <div class="feed-stat"><div class="fs-label">Tempo</div><div class="fs-val">${formatDuration(r.movingTimeSec)}</div></div>
               <div class="feed-stat"><div class="fs-label">Ritmo Médio</div><div class="fs-val">${pace} /km</div></div>
+              <div class="feed-stat"><div class="fs-label">Gasto calórico</div><div class="fs-val">${r.calories || Math.round(r.distanceKm * 86)} kcal</div></div>
             </div>
             ${buildMiniRouteSvg(r)}
           </div>
@@ -3693,11 +4219,11 @@
       <div class="sched-detail-hero">
         <div class="sched-detail-head">
           <div style="display:flex; align-items:center; gap:8px;">
-            <strong>${escapeHtml(item.shortDay)}</strong>
+            <strong>${escapeHtml(effectiveDayName)}</strong>
             ${isToday ? '<span class="badge badge-today">TREINO DE HOJE</span>' : ''}
             <span class="badge ${getBadgeClass(item.category)}">${escapeHtml(item.category)}</span>
           </div>
-          <span style="font-size:0.83rem; color:var(--text-muted);">Janela: <strong>${escapeHtml(item.window)}</strong> · ACWR: <strong>${fmtComma(plan.acwr.toFixed(2))}</strong></span>
+          <span style="font-size:0.83rem; color:var(--text-muted);">Janela: <strong>${escapeHtml(effectiveWindow)}</strong> · ACWR: <strong>${fmtComma(plan.acwr.toFixed(2))}</strong></span>
         </div>
         <div class="sched-detail-body">
           <div>
@@ -3909,7 +4435,7 @@
         <div class="weekly-strip">
           <div class="stat-card"><div class="s-label">Distância &amp; GPS</div><div class="s-val">${fmtComma(parsed.distanceKm.toFixed(2))} km</div><div class="s-sub"><span class="badge badge-rod">${parsed.routePoints.length} pontos GPS</span></div></div>
           <div class="stat-card"><div class="s-label">Tempo</div><div class="s-val">${formatDuration(parsed.movingTimeSec)}</div></div>
-          <div class="stat-card"><div class="s-label">Ritmo Médio</div><div class="s-val">${formatPace(parsed.avgPaceSec)} /km</div></div>
+          <div class="stat-card"><div class="s-label">Ritmo Médio &amp; Gasto</div><div class="s-val">${formatPace(parsed.avgPaceSec)} /km</div><div class="s-sub">Gasto est.: <strong>${parsed.calories} kcal</strong></div></div>
         </div>
       `;
       document.getElementById('gpxPreview').classList.remove('hidden');
@@ -4009,7 +4535,7 @@
       <div class="weekly-strip">
         <div class="stat-card"><div class="s-label">Parciais</div><div class="s-val">${currentPasteParsed.splits.length}</div></div>
         <div class="stat-card"><div class="s-label">Distância</div><div class="s-val">${fmtComma(currentPasteParsed.distanceKm.toFixed(2))} km</div></div>
-        <div class="stat-card"><div class="s-label">Tempo &amp; Ritmo</div><div class="s-val">${formatDuration(currentPasteParsed.movingTimeSec)} · ${formatPace(currentPasteParsed.avgPaceSec)}/km</div></div>
+        <div class="stat-card"><div class="s-label">Tempo, Ritmo &amp; Gasto</div><div class="s-val">${formatDuration(currentPasteParsed.movingTimeSec)} · ${formatPace(currentPasteParsed.avgPaceSec)}/km</div><div class="s-sub">Gasto est.: <strong>${Math.round(currentPasteParsed.distanceKm * 86)} kcal</strong></div></div>
       </div>
     `;
   }
@@ -4174,6 +4700,8 @@
 
     const now = new Date();
     const todayIso = toLocalIsoDate(now);
+    const curWeekState = getCurrentWeekSlotStates();
+    const curWeekSlotByDate = new Map(curWeekState.slots.map(s => [s.slotDateIso, s]));
     const items = [];
     let nextFound = null;
 
@@ -4183,7 +4711,19 @@
       const dow = dt.getDay();
       const weekdayShort = dt.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
       const dayMonth = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
-      const sched = schedule.find(s => s.dayOfWeek === dow) || null;
+
+      let sched = null;
+      let slotIdxForClick = null;
+      if (iso >= curWeekState.curWeek.startIso && iso <= curWeekState.curWeek.endIso) {
+        const wSlot = curWeekSlotByDate.get(iso) || null;
+        if (wSlot && wSlot.status !== 'rest' && wSlot.status !== 'skipped' && wSlot.assignedWorkout) {
+          sched = wSlot.assignedWorkout;
+          slotIdxForClick = wSlot.slotIdx;
+        }
+      } else {
+        sched = schedule.find(s => s.dayOfWeek === dow) || null;
+      }
+
       const doneRun = runs.find(r => r.date === iso) || null;
 
       let stateCls = sched ? '' : 'is-rest';
@@ -4193,14 +4733,14 @@
         stateCls = 'is-done';
         badgeHtml = `<span class="badge badge-rod">✓ ${fmtComma(doneRun.distanceKm.toFixed(1))} km</span>`;
       } else if (sched && !nextFound) {
-        nextFound = { i, weekdayShort, dayMonth, title: sched.title, window: sched.window, id: sched.id, iso };
+        nextFound = { i, weekdayShort, dayMonth, title: sched.title, window: sched.window || 'Horário Livre', id: sched.id, iso };
         stateCls += ' is-next';
       }
       if (iso === todayIso) stateCls += ' is-today';
 
       const clickAttr = doneRun
         ? `onclick="openRunDetail('${doneRun.id}')"`
-        : (sched ? `onclick="openScheduleDetail('${sched.id}', '${iso}')"` : '');
+        : (sched ? `onclick="openScheduleDetail('${sched.id}', '${iso}', ${slotIdxForClick !== null ? slotIdxForClick : 'null'})"` : '');
 
       items.push(`
         <div class="cal-slide-card ${stateCls}" ${clickAttr}>
@@ -4610,6 +5150,7 @@
                 <div class="feed-stat"><div class="fs-label">Tempo</div><div class="fs-val">${formatDuration(r.movingTimeSec)}</div></div>
                 <div class="feed-stat"><div class="fs-label">Ritmo</div><div class="fs-val">${pace} /km</div></div>
                 <div class="feed-stat"><div class="fs-label">Ganho elev.</div><div class="fs-val">${r.elevationM || 0} m</div></div>
+                <div class="feed-stat"><div class="fs-label">Gasto calórico</div><div class="fs-val">${r.calories || Math.round(r.distanceKm * 86)} kcal</div></div>
               </div>
               ${buildMiniRouteSvg(r)}
             </div>
@@ -4624,15 +5165,18 @@
     const map = new Map();
     runs.forEach(r => {
       const ym = r.date.slice(0, 7);
-      if (!map.has(ym)) map.set(ym, { ym, count: 0, km: 0, sec: 0 });
+      if (!map.has(ym)) map.set(ym, { ym, count: 0, km: 0, sec: 0, kcal: 0 });
       const it = map.get(ym);
-      it.count++; it.km += r.distanceKm; it.sec += r.movingTimeSec;
+      it.count++;
+      it.km += r.distanceKm;
+      it.sec += r.movingTimeSec;
+      it.kcal += (r.calories || Math.round(r.distanceKm * 86));
     });
     const sorted = Array.from(map.values()).sort((a, b) => b.ym.localeCompare(a.ym));
     document.getElementById('monthlyHistoryTableBody').innerHTML = sorted.map(m => {
       const [y, mo] = m.ym.split('-').map(Number);
       const mName = new Date(y, mo - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-      return `<tr><td><strong>${mName.charAt(0).toUpperCase() + mName.slice(1)}</strong></td><td>${m.count}</td><td><strong>${fmtComma(m.km.toFixed(2))} km</strong></td><td>${formatDuration(m.sec)}</td><td>${formatPace(m.sec / m.km)} /km</td></tr>`;
+      return `<tr><td><strong>${mName.charAt(0).toUpperCase() + mName.slice(1)}</strong></td><td>${m.count}</td><td><strong>${fmtComma(m.km.toFixed(2))} km</strong></td><td>${formatDuration(m.sec)}</td><td>${formatPace(m.sec / m.km)} /km</td><td><strong>${m.kcal.toLocaleString('pt-BR')} kcal</strong></td></tr>`;
     }).join('');
   }
 
@@ -4674,7 +5218,7 @@
           <div class="hero-secondary-metrics">
             <div class="sec-row"><span>Ganho de elevação</span><strong>${run.elevationM || 0} m</strong></div>
             <div class="sec-row"><span>Esforço (PSE)</span><strong>${run.rpe || 7}/10</strong></div>
-            <div class="sec-row"><span>Calorias</span><strong>${run.calories || Math.round(run.distanceKm * 86)}</strong></div>
+            <div class="sec-row"><span>Gasto calórico</span><strong>${run.calories || Math.round(run.distanceKm * 86)} kcal</strong></div>
             <div class="sec-row"><span>Tempo decorrido</span><strong>${formatDuration(run.elapsedTimeSec)}</strong></div>
           </div>
         </div>
