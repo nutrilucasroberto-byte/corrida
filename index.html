@@ -1284,6 +1284,7 @@
               <div class="field"><label>Data</label><input type="date" id="gpxDate" /></div>
               <div class="field"><label>Hora de Início</label><input type="time" id="gpxTimeStr" value="19:00" /></div>
               <div class="field"><label>Esforço (PSE 1 a 10)</label><input type="number" id="gpxRpe" min="1" max="10" value="7" /></div>
+              <div class="field"><label>Contexto da Sessão</label><select id="gpxContext"><option value="normal">Normal (Entra na média)</option><option value="fadiga">Fadiga Prévia / Pernas</option><option value="calor">Calor / Horário Tardio</option><option value="atipica">Atípica (Fora da média)</option></select></div>
             </div>
             <div class="form-grid">
               <div class="field"><label>Observações (opcional)</label><input type="text" id="gpxNotes" /></div>
@@ -1302,6 +1303,7 @@
             <div class="field"><label>Data</label><input type="date" id="pasteDate" /></div>
             <div class="field"><label>Hora</label><input type="time" id="pasteTimeStr" value="19:15" /></div>
             <div class="field"><label>Esforço (PSE 1 a 10)</label><input type="number" id="pasteRpe" min="1" max="10" value="5" /></div>
+            <div class="field"><label>Contexto da Sessão</label><select id="pasteContext"><option value="normal">Normal (Entra na média)</option><option value="fadiga">Fadiga Prévia / Pernas</option><option value="calor">Calor / Horário Tardio</option><option value="atipica">Atípica (Fora da média)</option></select></div>
           </div>
           <div class="field" style="margin-top:13px;">
             <label>Cole abaixo a tabela de parciais copiada do Strava</label>
@@ -1324,6 +1326,7 @@
             <div class="field"><label>Tempo (MM:SS)</label><input type="text" id="manMovingTime" placeholder="Ex: 20:27" /></div>
             <div class="field"><label>Elevação (m)</label><input type="number" id="manElev" value="0" /></div>
             <div class="field"><label>Esforço (PSE 1 a 10)</label><input type="number" id="manRpe" min="1" max="10" value="7" /></div>
+            <div class="field"><label>Contexto da Sessão</label><select id="manContext"><option value="normal">Normal (Entra na média)</option><option value="fadiga">Fadiga Prévia / Pernas</option><option value="calor">Calor / Horário Tardio</option><option value="atipica">Atípica (Fora da média)</option></select></div>
           </div>
           <div class="form-grid">
             <div class="field"><label>Ritmo de cada km (ex: 6:00, 5:55, 5:50)</label><input type="text" id="manSplits" /></div>
@@ -1987,6 +1990,344 @@
     return { best400, best1k };
   }
 
+  function extractContextFromNotes(rawNotes) {
+    const str = String(rawNotes || '');
+    const m = str.match(/^\[CTX:(normal|fadiga|calor|atipica)\]\s*/i);
+    if (!m) return { contextTag: 'normal', cleanNotes: str };
+    return { contextTag: m[1].toLowerCase(), cleanNotes: str.slice(m[0].length) };
+  }
+
+  function applyContextToNotes(cleanNotes, tag) {
+    const base = String(cleanNotes || '').replace(/^\[CTX:(normal|fadiga|calor|atipica)\]\s*/i, '').trim();
+    if (!tag || tag === 'normal') return base;
+    return `[CTX:${tag}]${base ? ' ' + base : ''}`;
+  }
+
+  function formatContextLabel(tag) {
+    const map = {
+      normal: 'Normal',
+      fadiga: 'Fadiga Prévia / Pernas',
+      calor: 'Calor / Horário Tardio',
+      atipica: 'Atípica (Fora da Média)'
+    };
+    return map[tag] || 'Normal';
+  }
+
+  function extractSingleRunProtocolMetrics(run) {
+    const avgPaceSec = Math.round(run.movingTimeSec / (run.distanceKm || 1));
+    const pts = (run.paceStream && run.paceStream.length >= 3)
+      ? run.paceStream.map(p => p.paceSec)
+      : (run.splits || []).map(s => s.paceSec);
+    const mean = pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : avgPaceSec;
+    const stdDev = pts.length ? Math.sqrt(pts.reduce((acc, p) => acc + (p - mean) ** 2, 0) / pts.length) : 0;
+    const cvPct = mean > 0 ? Number(((stdDev / mean) * 100).toFixed(1)) : 0;
+    const rpe = run.rpe || 7;
+    const efficiencyIndex = Math.round(avgPaceSec * rpe);
+
+    if (run.type === 'HIIT / Intervalado') {
+      let repPaces = [];
+      let restPaces = [];
+      if (Array.isArray(run.manualLaps) && run.manualLaps.length >= 2) {
+        const works = run.manualLaps.filter(l => l.kind === 'WORK');
+        const rests = run.manualLaps.filter(l => l.kind !== 'WORK');
+        if (works.length >= 2) {
+          repPaces = works.map(l => l.paceSec);
+          restPaces = rests.map(l => l.paceSec);
+        }
+      }
+      if (!repPaces.length) {
+        const hiitData = detectHiitIntervals(run);
+        if (hiitData && hiitData.reps.length >= 2) {
+          repPaces = hiitData.reps.map(rep => rep.paceSec);
+        }
+      }
+      if (!repPaces.length && Array.isArray(run.splits) && run.splits.length >= 2) {
+        repPaces = run.splits.filter(s => s.paceSec <= avgPaceSec - 8).map(s => s.paceSec);
+        restPaces = run.splits.filter(s => s.paceSec > avgPaceSec - 8).map(s => s.paceSec);
+      }
+      if (!restPaces.length && Array.isArray(run.splits) && run.splits.length >= 2) {
+        restPaces = run.splits.filter(s => s.paceSec >= avgPaceSec + 5).map(s => s.paceSec);
+      }
+      const repAvgPaceSec = repPaces.length
+        ? Math.round(repPaces.reduce((a, b) => a + b, 0) / repPaces.length)
+        : avgPaceSec;
+      const restAvgPaceSec = restPaces.length
+        ? Math.round(restPaces.reduce((a, b) => a + b, 0) / restPaces.length)
+        : null;
+      const intraDropSec = repPaces.length >= 2
+        ? Math.round(repPaces[repPaces.length - 1] - repPaces[0])
+        : 0;
+      const repMean = repPaces.length ? repPaces.reduce((a, b) => a + b, 0) / repPaces.length : repAvgPaceSec;
+      const repStd = repPaces.length ? Math.sqrt(repPaces.reduce((a, b) => a + (b - repMean) ** 2, 0) / repPaces.length) : 0;
+      const repCvPct = repMean > 0 ? Number(((repStd / repMean) * 100).toFixed(1)) : cvPct;
+      return {
+        protocol: 'HIIT',
+        avgPaceSec,
+        primaryPaceSec: repAvgPaceSec,
+        primaryLabel: 'Pace Médio dos Tiros',
+        repAvgPaceSec,
+        restAvgPaceSec,
+        intraDropSec,
+        repCvPct,
+        repCount: repPaces.length,
+        cvPct,
+        rpe,
+        efficiencyIndex
+      };
+    }
+
+    if (run.type === 'Longão') {
+      const fullS = (run.splits || []).filter(s => s.distKm >= 0.85);
+      const list = fullS.length >= 2 ? fullS : (run.splits || []);
+      const sliceLen = Math.min(2, Math.max(1, Math.floor(list.length / 2)));
+      const firstSlice = list.slice(0, sliceLen);
+      const lastSlice = list.slice(-sliceLen);
+      const startPaceSec = firstSlice.length
+        ? Math.round(firstSlice.reduce((a, s) => a + s.paceSec, 0) / firstSlice.length)
+        : avgPaceSec;
+      const endPaceSec = lastSlice.length
+        ? Math.round(lastSlice.reduce((a, s) => a + s.paceSec, 0) / lastSlice.length)
+        : avgPaceSec;
+      const deltaFadeSec = endPaceSec - startPaceSec;
+      return {
+        protocol: 'Longao',
+        avgPaceSec,
+        primaryPaceSec: avgPaceSec,
+        primaryLabel: 'Pace Médio Contínuo',
+        startPaceSec,
+        endPaceSec,
+        deltaFadeSec,
+        cvPct,
+        rpe,
+        efficiencyIndex
+      };
+    }
+
+    if (run.type === 'Contínuo Negativo') {
+      const list = run.splits || [];
+      const mid = Math.max(1, Math.floor(list.length / 2));
+      const firstHalf = list.slice(0, mid);
+      const secondHalf = list.slice(mid);
+      const firstHalfPaceSec = firstHalf.length
+        ? Math.round(firstHalf.reduce((a, s) => a + s.paceSec, 0) / firstHalf.length)
+        : avgPaceSec;
+      const secondHalfPaceSec = secondHalf.length
+        ? Math.round(secondHalf.reduce((a, s) => a + s.paceSec, 0) / secondHalf.length)
+        : avgPaceSec;
+      const negDropSec = secondHalfPaceSec - firstHalfPaceSec;
+      const targetPaceSec = 330; // Meta 5:30/km (-10s/km)
+      return {
+        protocol: 'SplitNegativo',
+        avgPaceSec,
+        primaryPaceSec: avgPaceSec,
+        primaryLabel: 'Pace Médio Progressivo',
+        firstHalfPaceSec,
+        secondHalfPaceSec,
+        negDropSec,
+        targetPaceSec,
+        gapToTargetSec: avgPaceSec - targetPaceSec,
+        cvPct,
+        rpe,
+        efficiencyIndex
+      };
+    }
+
+    const list = run.splits || [];
+    const startPaceSec = list.length ? list[0].paceSec : avgPaceSec;
+    const endPaceSec = list.length ? list[list.length - 1].paceSec : avgPaceSec;
+    return {
+      protocol: 'ContinuoGeral',
+      avgPaceSec,
+      primaryPaceSec: avgPaceSec,
+      primaryLabel: 'Pace Médio',
+      startPaceSec,
+      endPaceSec,
+      deltaFadeSec: endPaceSec - startPaceSec,
+      cvPct,
+      rpe,
+      efficiencyIndex
+    };
+  }
+
+  function computeProtocolComparison(run) {
+    const cur = extractSingleRunProtocolMetrics(run);
+    const sameCatAsc = runs
+      .filter(r => r.type === run.type)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
+    const curIdx = sameCatAsc.findIndex(r => r.id === run.id);
+    const priorRuns = curIdx > 0 ? sameCatAsc.slice(0, curIdx) : [];
+    const validPrior = priorRuns.filter(r => (r.contextTag || 'normal') !== 'atipica');
+    const baselineRuns = validPrior.slice(-3);
+    const baselineMetrics = baselineRuns.map(extractSingleRunProtocolMetrics);
+
+    const meanOf = arr => arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : null;
+    const basePrimarySec = meanOf(baselineMetrics.map(m => m.primaryPaceSec));
+    const baseRpe = baselineMetrics.length
+      ? Number((baselineMetrics.reduce((a, m) => a + m.rpe, 0) / baselineMetrics.length).toFixed(1))
+      : null;
+    const baseEfficiency = meanOf(baselineMetrics.map(m => m.efficiencyIndex));
+
+    const deltaVsBaseSec = basePrimarySec !== null ? (cur.primaryPaceSec - basePrimarySec) : null;
+    const deltaEff = baseEfficiency !== null ? (cur.efficiencyIndex - baseEfficiency) : null;
+
+    // Anti-bias diagnostic rules
+    let status = 'Linha de Base Inicial';
+    let badgeClass = 'badge-rod';
+    let summary = 'Primeira sessão válida neste protocolo. Servirá de referência para as próximas comparações.';
+
+    if ((run.contextTag || 'normal') === 'atipica') {
+      status = 'Sessão Atípica (Fora da Média)';
+      badgeClass = 'badge-warn';
+      summary = 'Marcada como atípica: preservada no histórico, mas excluída da média móvel das últimas 3 sessões para não distorcer sua curva de evolução.';
+    } else if (baselineMetrics.length > 0) {
+      const hasFalseImprovementFlag =
+        cur.cvPct > 10 ||
+        (cur.protocol === 'Longao' && cur.deltaFadeSec > 10) ||
+        (cur.protocol === 'SplitNegativo' && cur.negDropSec >= 0) ||
+        (cur.protocol === 'HIIT' && cur.intraDropSec > 15);
+
+      if (hasFalseImprovementFlag) {
+        status = 'Falsa Melhora / Quebra no Fim';
+        badgeClass = 'badge-warn';
+        const reasons = [];
+        if (cur.protocol === 'Longao' && cur.deltaFadeSec > 10) {
+          reasons.push(`queda de +${cur.deltaFadeSec} s/km entre o início e os km finais`);
+        }
+        if (cur.protocol === 'SplitNegativo' && cur.negDropSec >= 0) {
+          reasons.push(`inversão para split positivo (+${cur.negDropSec} s/km na 2ª metade)`);
+        }
+        if (cur.protocol === 'HIIT' && cur.intraDropSec > 15) {
+          reasons.push(`perda de +${cur.intraDropSec} s/km do 1º ao último tiro`);
+        }
+        if (cur.cvPct > 10) {
+          reasons.push(`oscilação excessiva de ritmo (CV ${fmtComma(cur.cvPct)}%)`);
+        }
+        summary = `Atenção: mesmo que o ritmo médio pareça bom, houve ${reasons.join(' e ')}. Não aumente a carga antes de estabilizar a execução.`;
+      } else if (deltaVsBaseSec <= -2 && cur.rpe <= Math.ceil(baseRpe)) {
+        status = 'Evolução Real Confirmada';
+        badgeClass = 'badge-rod';
+        summary = `Ganho real de ${formatDiffPace(deltaVsBaseSec)}/km sobre a média das últimas ${baselineMetrics.length} sessões válidas, mantendo distribuição estável (CV ${fmtComma(cur.cvPct)}%) e PSE controlada (${cur.rpe}/10).`;
+      } else if (Math.abs(deltaVsBaseSec) <= 3 && cur.rpe < baseRpe - 0.3) {
+        status = 'Ganho de Eficiência Aeróbica';
+        badgeClass = 'badge-rod';
+        summary = `Ritmo sustentado no mesmo patamar da média móvel (${formatPace(basePrimarySec)}/km), porém com menor custo percebido (PSE ${cur.rpe}/10 vs. ${fmtComma(baseRpe.toFixed(1))}/10).`;
+      } else if (deltaVsBaseSec > 4 || cur.rpe >= baseRpe + 1.5) {
+        status = 'Sobrecarga / Custo Elevado';
+        badgeClass = 'badge-warn';
+        summary = `Ritmo ${formatDiffPace(deltaVsBaseSec)}/km acima da média móvel ou esforço elevado (PSE ${cur.rpe}/10). Verifique fadiga acumulada da semana antes de progredir.`;
+      } else {
+        status = 'Manutenção / Ritmo Estável';
+        badgeClass = 'badge-cont';
+        summary = `Execução consistente dentro da faixa esperada para o protocolo (diferença de ${formatDiffPace(deltaVsBaseSec)}/km vs. média das últimas ${baselineMetrics.length} sessões).`;
+      }
+    }
+
+    const fmtDeltaHtml = (diffSec, invertBetter = true) => {
+      if (diffSec === null || diffSec === undefined) return '<span class="tag-neutral">—</span>';
+      if (diffSec === 0) return '<span class="tag-neutral">0:00 (igual)</span>';
+      const isGood = invertBetter ? diffSec < 0 : diffSec > 0;
+      return isGood
+        ? `<span class="tag-gain">${formatDiffPace(diffSec)}</span>`
+        : `<span class="tag-loss">${formatDiffPace(diffSec)}</span>`;
+    };
+
+    const rows = [];
+    rows.push({
+      metric: cur.primaryLabel,
+      currentVal: `<strong>${formatPace(cur.primaryPaceSec)} /km</strong>`,
+      baselineVal: basePrimarySec !== null ? `${formatPace(basePrimarySec)} /km (${baselineMetrics.length} sessões)` : 'Sem base prévia',
+      deltaHtml: fmtDeltaHtml(deltaVsBaseSec, true)
+    });
+
+    if (cur.protocol === 'HIIT') {
+      const baseRestSec = meanOf(baselineMetrics.map(m => m.restAvgPaceSec).filter(Boolean));
+      const baseDropSec = meanOf(baselineMetrics.map(m => m.intraDropSec));
+      rows.push({
+        metric: 'Pace Médio das Recuperações',
+        currentVal: cur.restAvgPaceSec ? `${formatPace(cur.restAvgPaceSec)} /km` : '—',
+        baselineVal: baseRestSec ? `${formatPace(baseRestSec)} /km` : '—',
+        deltaHtml: (cur.restAvgPaceSec && baseRestSec) ? fmtDeltaHtml(cur.restAvgPaceSec - baseRestSec, false) : '<span class="tag-neutral">Pausa regenerativa</span>'
+      });
+      rows.push({
+        metric: 'Queda Tiro 1 → Último Tiro',
+        currentVal: `${cur.intraDropSec > 0 ? '+' : ''}${cur.intraDropSec} s/km`,
+        baselineVal: baseDropSec !== null ? `${baseDropSec > 0 ? '+' : ''}${baseDropSec} s/km` : 'Meta: ≤ +5 s/km',
+        deltaHtml: cur.intraDropSec <= 5 ? '<span class="tag-gain">Estável</span>' : '<span class="tag-loss">Queda no fim</span>'
+      });
+      rows.push({
+        metric: 'CV% Entre Tiros (Consistência)',
+        currentVal: `${fmtComma(cur.repCvPct)}%`,
+        baselineVal: 'Meta: ≤ 3,0%',
+        deltaHtml: cur.repCvPct <= 3.5 ? '<span class="tag-gain">Regular</span>' : '<span class="tag-loss">Oscilando</span>'
+      });
+    } else if (cur.protocol === 'Longao') {
+      const baseFade = meanOf(baselineMetrics.map(m => m.deltaFadeSec));
+      rows.push({
+        metric: 'Ritmo Início (Km 1–2) → Final (Km 8–9)',
+        currentVal: `${formatPace(cur.startPaceSec)} → ${formatPace(cur.endPaceSec)} /km`,
+        baselineVal: baseFade !== null ? `Fade médio: ${baseFade > 0 ? '+' : ''}${baseFade} s/km` : 'Meta: ≤ 0 s/km',
+        deltaHtml: cur.deltaFadeSec <= 0
+          ? `<span class="tag-gain">${cur.deltaFadeSec} s/km (sem quebra)</span>`
+          : (cur.deltaFadeSec <= 10 ? `<span class="tag-neutral">+${cur.deltaFadeSec} s/km</span>` : `<span class="tag-loss">+${cur.deltaFadeSec} s/km (quebra)</span>`)
+      });
+      rows.push({
+        metric: 'Índice de Eficiência (Pace × PSE)',
+        currentVal: `${cur.efficiencyIndex} pts (PSE ${cur.rpe}/10)`,
+        baselineVal: baseEfficiency !== null ? `${baseEfficiency} pts` : 'Menor = melhor',
+        deltaHtml: deltaEff !== null
+          ? (deltaEff < 0 ? `<span class="tag-gain">${deltaEff} pts (mais eficiente)</span>` : `<span class="tag-loss">+${deltaEff} pts</span>`)
+          : '<span class="tag-neutral">—</span>'
+      });
+      rows.push({
+        metric: 'Coeficiente de Variação (CV%)',
+        currentVal: `${fmtComma(cur.cvPct)}%`,
+        baselineVal: 'Teto máximo: 10,0%',
+        deltaHtml: cur.cvPct <= 10 ? '<span class="tag-gain">Dentro do teto</span>' : '<span class="tag-loss">Acima de 10%</span>'
+      });
+    } else if (cur.protocol === 'SplitNegativo') {
+      const baseNegDrop = meanOf(baselineMetrics.map(m => m.negDropSec));
+      rows.push({
+        metric: '1ª Metade vs. 2ª Metade',
+        currentVal: `${formatPace(cur.firstHalfPaceSec)} → ${formatPace(cur.secondHalfPaceSec)} /km`,
+        baselineVal: baseNegDrop !== null ? `Virada média: ${baseNegDrop} s/km` : 'Meta: negativo (< 0)',
+        deltaHtml: cur.negDropSec < 0
+          ? `<span class="tag-gain">${cur.negDropSec} s/km (negativo)</span>`
+          : `<span class="tag-loss">+${cur.negDropSec} s/km (positivo)</span>`
+      });
+      rows.push({
+        metric: 'Distância para Meta 5:30 /km (-10 s/km)',
+        currentVal: `${formatPace(cur.avgPaceSec)} /km`,
+        baselineVal: 'Alvo: 5:30 /km',
+        deltaHtml: cur.gapToTargetSec <= 0
+          ? `<span class="tag-gain">Meta atingida (${formatDiffPace(cur.gapToTargetSec)})</span>`
+          : `<span class="tag-neutral">Faltam ${formatDiffPace(cur.gapToTargetSec)}</span>`
+      });
+    } else {
+      rows.push({
+        metric: 'Índice de Eficiência (Pace × PSE)',
+        currentVal: `${cur.efficiencyIndex} pts (PSE ${cur.rpe}/10)`,
+        baselineVal: baseEfficiency !== null ? `${baseEfficiency} pts` : 'Menor = melhor',
+        deltaHtml: deltaEff !== null
+          ? (deltaEff < 0 ? `<span class="tag-gain">${deltaEff} pts</span>` : `<span class="tag-loss">+${deltaEff} pts</span>`)
+          : '<span class="tag-neutral">—</span>'
+      });
+    }
+
+    return {
+      cur,
+      baselineRuns,
+      basePrimarySec,
+      baseRpe,
+      baseEfficiency,
+      deltaVsBaseSec,
+      status,
+      badgeClass,
+      summary,
+      rows
+    };
+  }
+
   function hydrateRun(r) {
     const type = normalizeCategoryName(r.type);
     const splits = (r.splits || []).map(s => ({ ...s, elevM: s.elevM !== undefined ? s.elevM : 0 }));
@@ -1994,8 +2335,11 @@
       ? r.paceStream.map(p => ({ ...p, eleM: p.eleM !== undefined ? p.eleM : 40, gradePct: p.gradePct || 0 }))
       : buildStreamFromSplits(splits, r.distanceKm, 40);
     const est = estimateBestEffortsFromSplits(splits, r.distanceKm);
+    const ctxParsed = extractContextFromNotes(r.notes);
     return {
       ...r,
+      contextTag: r.contextTag || ctxParsed.contextTag,
+      cleanNotes: ctxParsed.cleanNotes,
       externalId: r.externalId || r.external_id || null,
       title: r.title || `${type} (${fmtComma(Number(r.distanceKm).toFixed(2))} km)`,
       timeStr: r.timeStr || r.time_str || '19:00',
@@ -4463,7 +4807,7 @@
       elevationM: currentGpxParsed.elevationM,
       calories: currentGpxParsed.calories,
       rpe: parseInt(document.getElementById('gpxRpe').value, 10) || 7,
-      notes: document.getElementById('gpxNotes').value.trim(),
+      notes: applyContextToNotes(document.getElementById('gpxNotes').value.trim(), document.getElementById('gpxContext')?.value || 'normal'),
       splits: currentGpxParsed.splits,
       best400: currentGpxParsed.best400,
       best1k: currentGpxParsed.best1k,
@@ -4555,7 +4899,7 @@
       elevationM: currentPasteParsed.elevationM,
       calories: Math.round(currentPasteParsed.distanceKm * 86),
       rpe: parseInt(document.getElementById('pasteRpe').value, 10) || 6,
-      notes: 'Importado via texto colado.',
+      notes: applyContextToNotes('Importado via texto colado.', document.getElementById('pasteContext')?.value || 'normal'),
       splits: currentPasteParsed.splits,
       best400: currentPasteParsed.best400,
       best1k: currentPasteParsed.best1k,
@@ -4593,7 +4937,7 @@
       elevationM: parseInt(document.getElementById('manElev').value, 10) || 0,
       calories: Math.round(dist * 86),
       rpe: parseInt(document.getElementById('manRpe').value, 10) || 7,
-      notes: document.getElementById('manNotes').value.trim(),
+      notes: applyContextToNotes(document.getElementById('manNotes').value.trim(), document.getElementById('manContext')?.value || 'normal'),
       splits,
       best400: est.best400,
       best1k: est.best1k,
@@ -4956,36 +5300,39 @@
     repEl.innerHTML = `<div style="overflow-x:auto;"><table class="clean-table">
       <thead>
         <tr>
-          <th>Categoria</th>
-          <th>Sessões</th>
-          <th>Último Treino</th>
-          <th>Ganho/Perda Ritmo vs. Anterior</th>
-          <th>Melhor Ritmo Histórico</th>
-          <th>Status para Próximo Nível</th>
+          <th>Protocolo</th>
+          <th>Sessões Válidas</th>
+          <th>Último Treino (Métrica-Chave)</th>
+          <th>Vs. Média Móvel (3 Sessões)</th>
+          <th>Qualidade / Fade / CV%</th>
+          <th>Diagnóstico Anti-Viés</th>
         </tr>
       </thead>
       <tbody>
         ${cats.map(cat => {
           const list = runs.filter(r => r.type === cat);
           if (!list.length) return `<tr><td><span class="badge ${getBadgeClass(cat)}">${escapeHtml(cat)}</span></td><td>0</td><td>—</td><td>—</td><td>—</td><td>Aguardando 1ª sessão</td></tr>`;
-          const last = list[0], prev = list[1];
-          const lastPace = last.movingTimeSec / last.distanceKm;
-          const bestPace = Math.min(...list.map(x => x.movingTimeSec / x.distanceKm));
-          let deltaHtml = '<span class="tag-neutral">1ª sessão</span>';
-          if (prev) {
-            const diff = Math.round(lastPace - (prev.movingTimeSec / prev.distanceKm));
-            deltaHtml = diff < 0
-              ? `<span class="tag-gain">${formatDiffPace(diff)} (mais rápido)</span>`
-              : (diff > 0 ? `<span class="tag-loss">${formatDiffPace(diff)} (mais lento)</span>` : `<span class="tag-neutral">Estável (0:00)</span>`);
+          const validCount = list.filter(r => (r.contextTag || 'normal') !== 'atipica').length;
+          const last = list[0];
+          const comp = computeProtocolComparison(last);
+          let deltaHtml = '<span class="tag-neutral">Base inicial</span>';
+          if (comp.deltaVsBaseSec !== null) {
+            const d = comp.deltaVsBaseSec;
+            deltaHtml = d < 0
+              ? `<span class="tag-gain">${formatDiffPace(d)} vs. ${formatPace(comp.basePrimarySec)}/km</span>`
+              : (d > 0 ? `<span class="tag-loss">${formatDiffPace(d)} vs. ${formatPace(comp.basePrimarySec)}/km</span>` : `<span class="tag-neutral">Estável (${formatPace(comp.basePrimarySec)}/km)</span>`);
           }
-          const adh = computeAdherenceScore(last);
+          let qualStr = `CV ${fmtComma(comp.cur.cvPct)}% · PSE ${comp.cur.rpe}/10`;
+          if (comp.cur.protocol === 'HIIT') qualStr = `Recup: ${comp.cur.restAvgPaceSec ? formatPace(comp.cur.restAvgPaceSec) + '/km' : '—'} · Queda: ${comp.cur.intraDropSec > 0 ? '+' : ''}${comp.cur.intraDropSec}s`;
+          else if (comp.cur.protocol === 'Longao') qualStr = `Fade: ${comp.cur.deltaFadeSec > 0 ? '+' : ''}${comp.cur.deltaFadeSec}s · Efic: ${comp.cur.efficiencyIndex}`;
+          else if (comp.cur.protocol === 'SplitNegativo') qualStr = `Virada: ${comp.cur.negDropSec > 0 ? '+' : ''}${comp.cur.negDropSec}s · Meta: 5:30`;
           return `<tr>
             <td><span class="badge ${getBadgeClass(cat)}">${escapeHtml(cat)}</span></td>
-            <td>${list.length}</td>
-            <td><strong>${fmtComma(last.distanceKm.toFixed(2))} km</strong> · ${formatPace(lastPace)}/km (${formatShortBrDate(last.date)})</td>
+            <td><strong>${validCount}</strong> <span style="color:var(--text-muted); font-size:0.76rem;">/ ${list.length}</span></td>
+            <td><strong>${formatPace(comp.cur.primaryPaceSec)}/km</strong> <span style="font-size:0.75rem; color:var(--text-muted);">(${comp.cur.primaryLabel} · ${formatShortBrDate(last.date)})</span></td>
             <td>${deltaHtml}</td>
-            <td><strong>${formatPace(bestPace)} /km</strong></td>
-            <td><span class="badge ${adh.badgeClass}">Aderência ${adh.score}%</span></td>
+            <td style="font-size:0.8rem;">${qualStr}</td>
+            <td><span class="badge ${comp.badgeClass}">${escapeHtml(comp.status)}</span></td>
           </tr>`;
         }).join('')}
       </tbody>
@@ -5072,7 +5419,15 @@
     const container = document.getElementById('longitudinalEvolutionContainer');
     if (activeCategoryFilter === 'ALL') { container.classList.add('hidden'); container.innerHTML = ''; return; }
     container.classList.remove('hidden');
-    container.innerHTML = `<div class="evo-card"><div class="evo-header"><strong>Evolução — ${escapeHtml(activeCategoryFilter)}</strong></div><canvas id="homeEvoCanvas" width="960" height="210" style="width:100%; height:210px; display:block;"></canvas></div>`;
+    let legendHtml = `<span style="font-size:0.78rem; color:var(--text-muted);">● Ritmo Médio Válido</span>`;
+    if (activeCategoryFilter === 'HIIT / Intervalado') {
+      legendHtml = `<span style="font-size:0.78rem; color:#fc4c02; font-weight:700;">● Pace Médio dos Tiros</span> &nbsp; <span style="font-size:0.78rem; color:#1a96d4; font-weight:700;">● Pace das Recuperações</span>`;
+    } else if (activeCategoryFilter === 'Longão') {
+      legendHtml = `<span style="font-size:0.78rem; color:#1a96d4; font-weight:700;">● Pace Médio</span> &nbsp; <span style="font-size:0.78rem; color:#d97706; font-weight:700;">● Pace Final (Km 8–9)</span>`;
+    } else if (activeCategoryFilter === 'Contínuo Negativo') {
+      legendHtml = `<span style="font-size:0.78rem; color:#1a96d4; font-weight:700;">● 1ª Metade (Km 1–2)</span> &nbsp; <span style="font-size:0.78rem; color:#15803d; font-weight:700;">● 2ª Metade (Km 3–4)</span> &nbsp; <span style="font-size:0.78rem; color:#6d6d78;">--- Meta 5:30/km</span>`;
+    }
+    container.innerHTML = `<div class="evo-card"><div class="evo-header"><strong>Evolução Anti-Viés — ${escapeHtml(activeCategoryFilter)}</strong><div class="evo-legend">${legendHtml}</div></div><canvas id="homeEvoCanvas" width="960" height="230" style="width:100%; height:230px; display:block;"></canvas></div>`;
     setTimeout(() => drawCategoryEvolutionChart('homeEvoCanvas', activeCategoryFilter), 20);
   }
 
@@ -5082,34 +5437,101 @@
     const ctx = canvas.getContext('2d');
     const W = canvas.width, H = canvas.height;
     ctx.clearRect(0, 0, W, H);
-    const catRuns = runs.filter(r => r.type === categoryName).slice().sort((a, b) => a.date.localeCompare(b.date));
+    const catRuns = runs
+      .filter(r => r.type === categoryName && (r.contextTag || 'normal') !== 'atipica')
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
     if (catRuns.length < 2) {
       ctx.fillStyle = '#6d6d78'; ctx.font = '13px -apple-system, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(`Registre pelo menos 2 corridas em "${categoryName}" para ver o gráfico de evolução.`, W / 2, H / 2);
+      ctx.fillText(`Registre pelo menos 2 corridas válidas em "${categoryName}" para ver o gráfico comparativo.`, W / 2, H / 2);
       return;
     }
     const points = catRuns.map(r => {
-      const avgPace = r.movingTimeSec / r.distanceKm;
-      const [, m, d] = r.date.split('-');
-      return { label: `${d}/${m}`, distKm: r.distanceKm, avgPace };
+      const m = extractSingleRunProtocolMetrics(r);
+      const [, mo, d] = r.date.split('-');
+      let s1 = m.primaryPaceSec;
+      let s2 = null;
+      if (categoryName === 'HIIT / Intervalado') {
+        s1 = m.repAvgPaceSec;
+        s2 = m.restAvgPaceSec;
+      } else if (categoryName === 'Longão') {
+        s1 = m.avgPaceSec;
+        s2 = m.endPaceSec;
+      } else if (categoryName === 'Contínuo Negativo') {
+        s1 = m.firstHalfPaceSec;
+        s2 = m.secondHalfPaceSec;
+      }
+      return { label: `${d}/${mo}`, distKm: r.distanceKm, s1, s2, rpe: m.rpe };
     });
-    const padL = 62, padR = 30, padT = 28, padB = 34;
+
+    const padL = 64, padR = 34, padT = 28, padB = 36;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const paces = points.map(p => p.avgPace);
-    const fastP = Math.min(...paces) - 12, slowP = Math.max(...paces) + 12;
+    const allPaces = [];
+    points.forEach(p => {
+      allPaces.push(p.s1);
+      if (p.s2) allPaces.push(p.s2);
+    });
+    if (categoryName === 'Contínuo Negativo') allPaces.push(330);
+    const fastP = Math.min(...allPaces) - 14, slowP = Math.max(...allPaces) + 14;
     const xOf = idx => padL + (idx / (points.length - 1)) * plotW;
     const yPace = p => padT + ((p - fastP) / (slowP - fastP || 1)) * plotH;
 
+    // Horizontal grid
+    ctx.strokeStyle = '#ececf2'; ctx.lineWidth = 1; ctx.font = '11px -apple-system, sans-serif';
+    for (let i = 0; i <= 3; i++) {
+      const pv = fastP + ((slowP - fastP) * i) / 3;
+      const y = yPace(pv);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillStyle = '#6d6d78'; ctx.textAlign = 'right'; ctx.fillText(`${formatPace(pv)}`, padL - 8, y + 4);
+    }
+
+    // Target line for Split Negativo (5:30/km)
+    if (categoryName === 'Contínuo Negativo') {
+      const yMeta = yPace(330);
+      ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#6d6d78'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(padL, yMeta); ctx.lineTo(W - padR, yMeta); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#4b5563'; ctx.textAlign = 'left'; ctx.font = 'bold 10px -apple-system, sans-serif';
+      ctx.fillText('Meta 5:30/km', padL + 6, yMeta - 5);
+    }
+
+    // Secondary series (if present)
+    const validS2 = points.filter(p => p.s2 !== null);
+    if (validS2.length >= 2) {
+      const col2 = categoryName === 'HIIT / Intervalado' ? '#1a96d4' : (categoryName === 'Longão' ? '#d97706' : '#15803d');
+      ctx.save();
+      if (categoryName === 'Longão') ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      let started = false;
+      points.forEach((pt, idx) => {
+        if (pt.s2 === null) return;
+        const x = xOf(idx), y = yPace(pt.s2);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = col2; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.restore();
+
+      points.forEach((pt, idx) => {
+        if (pt.s2 === null) return;
+        const x = xOf(idx), y = yPace(pt.s2);
+        ctx.fillStyle = col2; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.font = 'bold 10px -apple-system, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(`${formatPace(pt.s2)}`, x, y + 14);
+      });
+    }
+
+    // Primary series
+    const col1 = categoryName === 'HIIT / Intervalado' ? '#fc4c02' : '#1a96d4';
     ctx.beginPath();
-    points.forEach((pt, idx) => { const x = xOf(idx), y = yPace(pt.avgPace); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-    ctx.strokeStyle = '#1a96d4'; ctx.lineWidth = 2.5; ctx.stroke();
+    points.forEach((pt, idx) => { const x = xOf(idx), y = yPace(pt.s1); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.strokeStyle = col1; ctx.lineWidth = 2.6; ctx.stroke();
 
     points.forEach((pt, idx) => {
-      const x = xOf(idx), yp = yPace(pt.avgPace);
+      const x = xOf(idx), yp = yPace(pt.s1);
       ctx.fillStyle = '#6d6d78'; ctx.textAlign = 'center'; ctx.font = '11px -apple-system, sans-serif';
-      ctx.fillText(`${pt.label} (${fmtComma(pt.distKm.toFixed(1))}k)`, x, H - 10);
-      ctx.fillStyle = '#1a96d4'; ctx.beginPath(); ctx.arc(x, yp, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#0b6fa4'; ctx.font = 'bold 11px -apple-system, sans-serif'; ctx.fillText(`${formatPace(pt.avgPace)}`, x, yp - 9);
+      ctx.fillText(`${pt.label} (${fmtComma(pt.distKm.toFixed(1))}k · PSE ${pt.rpe})`, x, H - 10);
+      ctx.fillStyle = col1; ctx.beginPath(); ctx.arc(x, yp, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = col1; ctx.font = 'bold 11px -apple-system, sans-serif'; ctx.fillText(`${formatPace(pt.s1)}`, x, yp - 9);
     });
   }
 
@@ -5206,7 +5628,7 @@
           <div style="flex:1;">
             <div class="hero-date">${formatDateStravaPtBR(run.date, run.timeStr)}</div>
             <div class="hero-title" onclick="editarTituloAtividade()">${escapeHtml(run.title)}</div>
-            ${run.notes ? `<div class="desc-text" onclick="editarNotasAtividade()">${escapeHtml(run.notes)}</div>` : `<button class="desc-btn" onclick="editarNotasAtividade()">Adicionar uma descrição</button>`}
+            ${(run.cleanNotes !== undefined ? run.cleanNotes : run.notes) ? `<div class="desc-text" onclick="editarNotasAtividade()">${escapeHtml(run.cleanNotes !== undefined ? run.cleanNotes : run.notes)}</div>` : `<button class="desc-btn" onclick="editarNotasAtividade()">Adicionar uma descrição</button>`}
           </div>
         </div>
         <div class="strava-hero-right">
@@ -5278,15 +5700,45 @@
     document.getElementById('detailDistBadge').innerHTML = `<span class="badge ${adh.badgeClass}">${adh.statusLabel} (${adh.score}%)</span>`;
     document.getElementById('detailDistribution').innerHTML = `<div class="report-list">${adh.reasons.map(r => `<div class="report-item" style="border-left-color:var(--strava-blue);">${escapeHtml(r)}</div>`).join('')}</div>`;
 
-    const sameCat = runs.filter(r => r.type === run.type).sort((a, b) => a.date.localeCompare(b.date));
-    const idx = sameCat.findIndex(r => r.id === run.id);
-    const prevRun = idx > 0 ? sameCat[idx - 1] : null;
-    let deltaHtml = `Primeira sessão registrada nesta categoria.`;
-    if (prevRun) {
-      const diffSec = Math.round(avgPaceSec - (prevRun.movingTimeSec / prevRun.distanceKm));
-      deltaHtml = diffSec < 0 ? `<span class="tag-gain">Ganho de ${formatDiffPace(diffSec)}</span> em relação ao anterior.` : `<span class="tag-loss">Variação de ${formatDiffPace(diffSec)}</span> em relação ao anterior.`;
-    }
-    document.getElementById('detailTechnicalReport').innerHTML = `<div class="report-list"><div class="report-item"><strong>Comparativo Histórico:</strong> ${deltaHtml}</div></div>`;
+    const comp = computeProtocolComparison(run);
+    const curCtx = run.contextTag || 'normal';
+    document.getElementById('detailTechnicalReport').innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="badge ${comp.badgeClass}">${escapeHtml(comp.status)}</span>
+          <span style="font-size:0.8rem; color:var(--text-muted);">Base móvel: ${comp.baselineRuns.length} sessão(ões) válida(s)</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; font-size:0.8rem;">
+          <label for="detailCtxSelect" style="color:var(--text-muted); font-weight:600;">Contexto:</label>
+          <select id="detailCtxSelect" onchange="alterarContextoAtividade(this.value)" style="padding:4px 8px; border-radius:6px; border:1px solid var(--border); font-size:0.8rem;">
+            <option value="normal" ${curCtx === 'normal' ? 'selected' : ''}>Normal (Entra na média)</option>
+            <option value="fadiga" ${curCtx === 'fadiga' ? 'selected' : ''}>Fadiga Prévia / Pernas</option>
+            <option value="calor" ${curCtx === 'calor' ? 'selected' : ''}>Calor / Horário Tardio</option>
+            <option value="atipica" ${curCtx === 'atipica' ? 'selected' : ''}>Atípica (Excluir da média)</option>
+          </select>
+        </div>
+      </div>
+      <div class="report-list" style="margin-bottom:12px;">
+        <div class="report-item" style="border-left-color:var(--strava-orange);">
+          <strong>Diagnóstico Anti-Viés:</strong> ${escapeHtml(comp.summary)}
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th>Indicador do Protocolo</th>
+              <th>Sessão Atual</th>
+              <th>Média Últimas 3 Válidas / Meta</th>
+              <th>Diferença Real</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${comp.rows.map(rw => `<tr><td><strong>${escapeHtml(rw.metric)}</strong></td><td>${rw.currentVal}</td><td>${rw.baselineVal}</td><td>${rw.deltaHtml}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
     drawStravaActivityChart(run);
   }
 
@@ -5358,8 +5810,26 @@
   async function editarNotasAtividade() {
     const run = runs.find(r => r.id === selectedRunId);
     if (!run) return;
-    const novo = prompt('Descrição / sensações:', run.notes || '');
-    if (novo !== null) { run.notes = novo.trim(); await saveAllState([run]); renderActivityDetail(); }
+    const baseText = run.cleanNotes !== undefined ? run.cleanNotes : (run.notes || '');
+    const novo = prompt('Descrição / sensações:', baseText);
+    if (novo !== null) {
+      run.cleanNotes = novo.trim();
+      run.notes = applyContextToNotes(run.cleanNotes, run.contextTag || 'normal');
+      await saveAllState([run]);
+      renderActivityDetail();
+    }
+  }
+
+  async function alterarContextoAtividade(newTag) {
+    const run = runs.find(r => r.id === selectedRunId);
+    if (!run) return;
+    run.contextTag = newTag || 'normal';
+    const baseText = run.cleanNotes !== undefined ? run.cleanNotes : extractContextFromNotes(run.notes).cleanNotes;
+    run.cleanNotes = baseText;
+    run.notes = applyContextToNotes(baseText, run.contextTag);
+    await saveAllState([run]);
+    renderActivityDetail();
+    showToast(`Contexto atualizado: ${formatContextLabel(run.contextTag)}`);
   }
 
   async function editarCategoriaAtividade() {
@@ -5385,8 +5855,37 @@
   }
 
   function exportarCSV() {
-    const headers = ['Data', 'Hora', 'Titulo', 'Categoria', 'Distancia_km', 'Tempo_seg', 'Ritmo_Medio', 'Elevacao_m', 'PSE', 'Notas'];
-    const rows = runs.map(r => [r.date, r.timeStr, `"${(r.title || '').replace(/"/g, '""')}"`, `"${r.type}"`, r.distanceKm.toFixed(2), r.movingTimeSec, formatPace(r.movingTimeSec / r.distanceKm), r.elevationM || 0, r.rpe || 7, `"${(r.notes || '').replace(/"/g, '""')}"`].join(';'));
+    const headers = [
+      'Data', 'Hora', 'Titulo', 'Categoria', 'Contexto',
+      'Distancia_km', 'Tempo_seg', 'Ritmo_Global', 'Pace_Protocolo',
+      'Delta_Fade_ou_Virada_seg', 'CV_Pct', 'Elevacao_m', 'PSE',
+      'Indice_Eficiencia', 'Diagnostico_AntiVies', 'Notas'
+    ];
+    const rows = runs.map(r => {
+      const comp = computeProtocolComparison(r);
+      const fadeOrDrop = comp.cur.protocol === 'Longao'
+        ? comp.cur.deltaFadeSec
+        : (comp.cur.protocol === 'SplitNegativo' ? comp.cur.negDropSec : (comp.cur.intraDropSec || 0));
+      const cleanNote = (r.cleanNotes !== undefined ? r.cleanNotes : (r.notes || '')).replace(/"/g, '""');
+      return [
+        r.date,
+        r.timeStr,
+        `"${(r.title || '').replace(/"/g, '""')}"`,
+        `"${r.type}"`,
+        `"${formatContextLabel(r.contextTag || 'normal')}"`,
+        r.distanceKm.toFixed(2),
+        r.movingTimeSec,
+        formatPace(r.movingTimeSec / r.distanceKm),
+        formatPace(comp.cur.primaryPaceSec),
+        fadeOrDrop,
+        String(comp.cur.cvPct).replace('.', ','),
+        r.elevationM || 0,
+        r.rpe || 7,
+        comp.cur.efficiencyIndex,
+        `"${comp.status}"`,
+        `"${cleanNote}"`
+      ].join(';');
+    });
     const blob = new Blob(['\uFEFF' + [headers.join(';'), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'corridas_lucas_roberto.csv'; a.click();
   }
