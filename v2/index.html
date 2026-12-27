@@ -51,7 +51,7 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);co
 <body>
 <header><div class="hwrap">
 <div class="avatar" aria-hidden="true">LR</div>
-<div><h1>Lucas Roberto – Corrida</h1><div class="sub">v2 · GPX pelo computador · sem credenciais embutidas</div></div>
+<div><h1>Lucas Roberto – Corrida</h1><div class="sub">v2 · GPX pelo computador · nuvem conectada ao entrar</div></div>
 <nav role="tablist" aria-label="Seções">
 <button role="tab" data-tab="inicio" aria-selected="true">Início</button>
 <button role="tab" data-tab="nova" aria-selected="false">Nova Corrida</button>
@@ -59,11 +59,21 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);co
 <button role="tab" data-tab="treinador" aria-selected="false">Treinador</button>
 <button role="tab" data-tab="carga" aria-selected="false">Carga &amp; Fadiga</button>
 <button role="tab" data-tab="mudou" aria-selected="false">O que mudou</button>
+<span id="cloudStatus" class="badge b-reg" role="status">Nuvem: conectando…</span>
 <button id="darkBtn" class="btn ghost small" aria-label="Alternar modo escuro">🌙</button>
 </nav></div></header>
 
 <main>
 <section id="tab-inicio" role="tabpanel">
+<div class="panel" id="cloudPanel"><h2>Nuvem</h2><p class="muted" id="cloudMsg">Conectando Supabase e Intervals.icu com a configuração do seu projeto original…</p>
+<div class="row"><button class="btn small" id="syncIntervals">↻ Sincronizar Intervals.icu / Strava</button>
+<button class="btn ghost small" id="syncNow">Salvar na nuvem agora</button>
+<button class="btn ghost small" id="logoutBtn" hidden>Sair</button></div>
+<form id="loginForm" hidden style="margin-top:12px"><div class="grid g3">
+<label class="f">E-mail<input type="email" id="loginEmail" autocomplete="email" required></label>
+<label class="f">Senha<input type="password" id="loginPassword" autocomplete="current-password" required></label>
+<div><button class="btn" type="submit" style="margin-top:22px">Entrar</button></div></div>
+<p class="muted">Mesmo login do app original. A sessão fica salva neste navegador.</p></form></div>
 <div class="grid g4" id="stats"></div>
 <div class="panel"><h2>Semana</h2><p class="muted">Agenda editável — padrão atual: terça à noite HIIT, quarta de manhã Z2, domingo de manhã longão. Toque num dia para trocar o treino.</p><div class="week" id="week"></div></div>
 <div class="panel"><h2>Últimas corridas</h2><div id="recent"></div></div>
@@ -132,21 +142,22 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);co
 <li>Agenda com dias editáveis (terça HIIT, quarta Z2, domingo longão) em vez de dias fixos no código.</li>
 <li>Acessibilidade (abas, foco visível, rótulos), modo escuro opcional e layout de computador.</li>
 <li>Backup/restauração JSON e exportação CSV; dados só no navegador (localStorage).</li>
-<li><b>Nenhuma credencial embutida</b> — sem chaves de Supabase/Intervals/Strava no código.</li></ul>
-<h3>Limites conhecidos</h3><p>Sincronização direta com Strava exige OAuth no seu app Strava; por enquanto a entrada é GPX/manual. Arquivos .gpx pessoais ficam fora do repositório (ver <code>.gitignore</code>).</p>
+<li><b>Nuvem conectada ao entrar</b> — a v2 herda a configuração de Supabase/Intervals.icu do seu projeto original (mesma origem), salva nas mesmas tabelas e mantém sua sessão de login.</li></ul>
+<h3>Limites conhecidos</h3><p>Strava entra via Intervals.icu, como no original. Arquivos .gpx pessoais ficam fora do repositório (ver <code>.gitignore</code>).</p>
 <p class="muted">Atualizamos juntos nesta pasta <code>v2/</code>: você pede, eu preparo, você aprova o commit.</p></div>
 </section>
 </main>
 
 <dialog id="detail" aria-label="Detalhes da corrida"></dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const LS="corrida-v2-runs", LS_SET="corrida-v2-settings";
 let runs=JSON.parse(localStorage.getItem(LS)||"[]");
 let settings=JSON.parse(localStorage.getItem(LS_SET)||'{"threshold":"5:30","dark":false,"agenda":{"2":"HIIT / Intervalado","3":"Rodagem Regenerativa","0":"Contínuo Negativo"}}');
-const save=()=>{localStorage.setItem(LS,JSON.stringify(runs));localStorage.setItem(LS_SET,JSON.stringify(settings))};
+const save=()=>{localStorage.setItem(LS,JSON.stringify(runs));localStorage.setItem(LS_SET,JSON.stringify(settings));queueCloudSave()};
 const fmtPace=s=>{if(!isFinite(s)||s<=0)return"—";const m=Math.floor(s/60),r=Math.round(s%60);return m+":"+(r<10?"0":"")+r+"/km"};
 const fmtTime=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return (h?h+":":"")+(h&&m<10?"0":"")+m+":"+(r<10?"0":"")+r};
 const parsePace=t=>{const[a,b]=String(t).split(":").map(Number);return a*60+(b||0)};
@@ -259,7 +270,7 @@ function render(){
   :'<p class="muted">Nenhuma corrida ainda. Importe seus GPX em <b>Nova Corrida</b> pelo computador.</p>';
  $("#history").innerHTML=runs.length?`<table><tr><th>Data</th><th>Categoria</th><th>Dist.</th><th>Tempo</th><th>Pace</th><th>FC</th><th>TSS</th><th></th></tr>${runs.map(runRow).join("")}</table>`
   :'<p class="muted">Histórico vazio.</p>';
- $$("[data-del]").forEach(b=>b.onclick=()=>{runs=runs.filter(r=>r.id!==b.dataset.del);save();render()});
+ $$("[data-del]").forEach(b=>b.onclick=async()=>{const id=b.dataset.del;runs=runs.filter(r=>r.id!==id);save();render();if(sb&&cloudUser)await sb.from("runs").delete().eq("id",String(id));});
  $$("[data-detail]").forEach(b=>b.onclick=()=>detail(runs.find(r=>r.id===b.dataset.detail)));
  const t=parsePace(settings.threshold);$("#threshold").value=settings.threshold;
  $("#zones").innerHTML=[["Z1",t*1.29,null],["Z2",t*1.14,t*1.29],["Z3",t,t*1.14],["Z4",t*0.93,t],["Z5",null,t*0.93]]
@@ -331,6 +342,94 @@ $("#demoBtn").onclick=()=>{const cats=["HIIT / Intervalado","Rodagem Regenerativ
    best:km>=5?{5000:sec-60}:{},cat:cats[i%3],tss:Math.round(sec/36),route:[]});}
  runs.sort((a,b)=>new Date(b.date)-new Date(a.date));save();render();};
 render();
+
+/* ---------- Nuvem: herda a configuração do projeto original (../index.html) ---------- */
+let sb=null,cloudCfg=null,cloudUser=null,appStateRow=null,cloudTimer=null,cloudLoading=false;
+function setCloud(msg,ok=true){const el=$("#cloudStatus");el.textContent="Nuvem: "+msg;
+ el.className="badge "+(ok?"b-reg":"b-hiit");$("#cloudMsg").textContent=msg;}
+async function loadCloudCfg(){
+ try{const saved=JSON.parse(localStorage.getItem("lucas_cloud_cfg_v1")||"{}");
+  const html=await (await fetch("../index.html",{cache:"no-store"})).text();
+  const grab=k=>{const m=html.match(new RegExp(k+"\\s*:\\s*'([^']*)'"));return m?m[1]:""};
+  cloudCfg={supabaseUrl:grab("supabaseUrl"),supabaseAnonKey:grab("supabaseAnonKey"),
+   intervalsAthleteId:saved.intervalsAthleteId||grab("intervalsAthleteId"),
+   intervalsApiKey:saved.intervalsApiKey||grab("intervalsApiKey")};
+ }catch(e){cloudCfg=null;}
+}
+const dbRow=r=>{const d=new Date(r.date);return{id:String(r.id),external_id:r.externalId||null,
+ title:r.name||r.cat,date:d.toISOString().slice(0,10),
+ time_str:d.toTimeString().slice(0,5),type:r.cat,distance_km:r.km,moving_time_sec:r.sec,
+ elapsed_time_sec:r.totalSec||r.sec,elevation_m:r.gain||0,calories:0,rpe:r.rpe||7,notes:r.notes||"",
+ splits:(r.splits||[]).map(s=>({distKm:1,paceSec:s.pace,elevM:0,hr:s.hr||null})),
+ best400:r.best?.[400]||null,best1k:r.best?.[1000]||null,pace_stream:[],
+ route_points:(r.route||[]).map(p=>({lat:p[0],lon:p[1]})),manual_laps:[]};};
+const fromDb=row=>{const km=Number(row.distance_km)||0,sec=row.moving_time_sec||0;
+ const splits=(row.splits||[]).map((s,i)=>({km:i+1,sec:s.paceSec||s.sec||0,pace:s.paceSec||s.pace||0}));
+ const thr=parsePace(settings.threshold),pace=km?sec/km:0;
+ return{id:String(row.id),externalId:row.external_id||null,name:row.title||"",cat:row.type||"Rodagem Estável",
+ date:new Date(row.date+"T"+(row.time_str||"12:00")).toISOString(),km,sec,totalSec:row.elapsed_time_sec||sec,
+ pauseSec:Math.max(0,(row.elapsed_time_sec||sec)-sec),pace:Math.round(pace),gain:row.elevation_m||0,loss:0,
+ hrAvg:null,hrMax:null,cadAvg:null,splits,best:{...(row.best400?{400:row.best400}:{}),...(row.best1k?{1000:row.best1k}:{})},
+ tss:pace?Math.round(sec/3600*Math.pow(thr/pace,2)*100):0,
+ route:(row.route_points||[]).map(p=>Array.isArray(p)?p:[p.lat,p.lon]),notes:row.notes||"",rpe:row.rpe||null};};
+async function cloudLoad(){if(!sb||!cloudUser)return;cloudLoading=true;setCloud("carregando da nuvem…");
+ try{const{data:st}=await sb.from("app_state").select("*").eq("id","lucas_main").maybeSingle();appStateRow=st||null;
+  if(st?.week_log?._v2Settings){settings={...settings,...st.week_log._v2Settings};
+   localStorage.setItem(LS_SET,JSON.stringify(settings));}
+  const{data,error}=await sb.from("runs").select("*").order("date",{ascending:false});
+  if(error)throw error;
+  if(data?.length){const cloud=data.map(fromDb);const ids=new Set(cloud.map(r=>r.id));
+   runs=[...cloud,...runs.filter(r=>!r.demo&&!ids.has(String(r.id)))]
+     .sort((a,b)=>new Date(b.date)-new Date(a.date));
+   localStorage.setItem(LS,JSON.stringify(runs));}
+  render();setCloud("conectada e sincronizada ✓");
+ }catch(e){setCloud("erro ao carregar: "+e.message,false);}cloudLoading=false;}
+async function cloudSave(){if(!sb||!cloudUser||cloudLoading)return;setCloud("salvando na nuvem…");
+ try{const real=runs.filter(r=>!r.demo);
+  if(real.length){const{error}=await sb.from("runs").upsert(real.map(dbRow),{onConflict:"id"});if(error)throw error;}
+  const week={...(appStateRow?.week_log||{}),_v2Settings:settings};
+  const{error:e2}=await sb.from("app_state").upsert({id:"lucas_main",
+   schedule:appStateRow?.schedule||[],week_log:week,updated_at:new Date().toISOString()});
+  if(e2)throw e2;setCloud("conectada e sincronizada ✓");
+ }catch(e){setCloud("erro ao salvar: "+e.message,false);}}
+function queueCloudSave(){if(!sb||!cloudUser||cloudLoading)return;
+ clearTimeout(cloudTimer);cloudTimer=setTimeout(cloudSave,1200);}
+async function initCloud(){await loadCloudCfg();
+ if(!cloudCfg?.supabaseUrl||!window.supabase){setCloud("configuração não encontrada — abra pelo link do GitHub Pages",false);return;}
+ sb=window.supabase.createClient(cloudCfg.supabaseUrl,cloudCfg.supabaseAnonKey);
+ const{data:{session}}=await sb.auth.getSession();cloudUser=session?.user||null;
+ $("#loginForm").hidden=!!cloudUser;$("#logoutBtn").hidden=!cloudUser;
+ if(cloudUser)await cloudLoad();else setCloud("conectada — faça login para carregar seus dados");
+ sb.auth.onAuthStateChange(async(_,s)=>{cloudUser=s?.user||null;
+  $("#loginForm").hidden=!!cloudUser;$("#logoutBtn").hidden=!cloudUser;
+  if(cloudUser)cloudLoad();});}
+$("#loginForm").onsubmit=async e=>{e.preventDefault();setCloud("entrando…");
+ const{error}=await sb.auth.signInWithPassword({email:$("#loginEmail").value.trim(),
+  password:$("#loginPassword").value});
+ if(error)setCloud("login falhou: "+error.message,false);};
+$("#logoutBtn").onclick=async()=>{await sb.auth.signOut();setCloud("conectada — sessão encerrada");};
+$("#syncNow").onclick=cloudSave;
+$("#syncIntervals").onclick=async()=>{if(!cloudCfg?.intervalsApiKey){setCloud("Intervals.icu sem chave na configuração",false);return;}
+ setCloud("sincronizando Intervals.icu…");
+ try{const end=new Date(),start=new Date(Date.now()-180*864e5);
+  const url=`https://intervals.icu/api/v1/athlete/${encodeURIComponent(cloudCfg.intervalsAthleteId)}/activities?oldest=${start.toISOString().slice(0,10)}&newest=${end.toISOString().slice(0,10)}`;
+  const res=await fetch(url,{headers:{Authorization:"Basic "+btoa("API_KEY:"+cloudCfg.intervalsApiKey)}});
+  if(!res.ok)throw new Error("HTTP "+res.status);
+  const acts=(await res.json()).filter(a=>["Run","VirtualRun"].includes(a.type)&&a.distance&&a.moving_time);
+  let added=0;const thr=parsePace(settings.threshold);
+  acts.forEach(a=>{const km=+(a.distance/1000).toFixed(2),sec=a.moving_time;
+   if(runs.some(r=>r.externalId===String(a.id)))return;
+   runs.push({id:"icu-"+a.id,externalId:String(a.id),name:a.name||"Intervals.icu",
+    date:new Date(a.start_date_local||a.start_date).toISOString(),km,sec,totalSec:a.elapsed_time||sec,
+    pauseSec:Math.max(0,(a.elapsed_time||sec)-sec),pace:Math.round(sec/km),gain:Math.round(a.total_elevation_gain||0),
+    loss:0,hrAvg:a.average_heartrate?Math.round(a.average_heartrate):null,
+    hrMax:a.max_heartrate?Math.round(a.max_heartrate):null,cadAvg:null,splits:[],best:{},
+    cat:"Rodagem Estável",tss:Math.round(sec/3600*Math.pow(thr/(sec/km),2)*100),route:[]});added++;});
+  runs.sort((a,b)=>new Date(b.date)-new Date(a.date));save();render();
+  setCloud(`Intervals.icu sincronizado — ${added} corrida(s) nova(s) ✓`);
+ }catch(e){setCloud("Intervals.icu: "+e.message,false);}};
+initCloud();
+
 </script>
 </body>
 </html>
