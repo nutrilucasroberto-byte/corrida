@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lucas Roberto – Corrida v2</title>
+<meta name="description" content="Web app de corrida do Lucas: importação GPX em lote pelo computador, métricas, zonas, VDOT, carga e fadiga.">
+<style>
+:root{--bg:#f4f4f6;--card:#ffffff;--ink:#18181b;--muted:#6d6d78;--line:#ececf2;--orange:#fc4c02;--orange-d:#e34402;--blue:#1a96d4;--green:#2ca02c;--amber:#d97706;--red:#d93025;--soft:#fff8f5;--radius:14px;--shadow:0 1px 3px rgba(24,24,27,.07),0 4px 14px rgba(24,24,27,.05)}
+body.dark{--bg:#141417;--card:#1e1e22;--ink:#f4f4f5;--muted:#a1a1aa;--line:#2e2e35;--soft:#2a1d16;--shadow:none}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}button{font:inherit;cursor:pointer}
+header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line)}
+.hwrap{max-width:1180px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.avatar{width:40px;height:40px;border-radius:50%;background:var(--orange);color:#fff;display:grid;place-items:center;font-weight:800}
+h1{font-size:19px;margin:0}.sub{font-size:12px;color:var(--muted)}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+nav button{border:1px solid transparent;background:transparent;color:var(--muted);padding:8px 12px;border-radius:999px;font-weight:600}
+nav button[aria-selected="true"]{background:#fff0e8;color:var(--orange-d);border-color:#ffd9c7}
+body.dark nav button[aria-selected="true"]{background:#3a2417;color:#ffb38f;border-color:#5a3822}
+main{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-bottom:16px}
+.panel h2{margin:0 0 6px;font-size:17px}.panel h3{margin:14px 0 8px;font-size:14px}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:repeat(2,1fr)}
+@media(max-width:860px){.g4{grid-template-columns:repeat(2,1fr)}.g3,.g2{grid-template-columns:1fr}}
+.stat{font-size:28px;font-weight:800}.label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700}
+.b-cont{background:#e6f4fb;color:#0b6fa4}.b-hiit{background:#fff0e8;color:#b45309}.b-reg{background:#e8f6ea;color:#1e7e22}.b-est{background:#e8eaf6;color:#3949ab}.b-prog{background:#f3e8fd;color:#6a1b9a}
+.btn{background:var(--orange);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:700}
+.btn:hover{background:var(--orange-d)}.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.small{padding:6px 10px;font-size:13px}
+.drop{border:2px dashed #ffb38f;background:var(--soft);border-radius:var(--radius);padding:34px 18px;text-align:center}
+.drop.over{border-color:var(--orange);background:#fff0e8}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.03em}
+input,select,textarea{font:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);width:100%}
+label.f{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}label.f input,label.f select{margin-top:4px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.muted{color:var(--muted);font-size:13px}
+.zonebar{display:flex;height:18px;border-radius:6px;overflow:hidden;margin:8px 0}
+.z1{background:#9e9e9e}.z2{background:var(--green)}.z3{background:var(--blue)}.z4{background:var(--amber)}.z5{background:var(--red)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}@media(max-width:860px){.week{grid-template-columns:repeat(2,1fr)}}
+.day{border:1px solid var(--line);border-radius:12px;padding:12px}.day.today{border-color:var(--orange);background:var(--soft)}
+canvas{width:100%;height:220px}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);max-width:760px;width:94vw;padding:20px}
+:focus-visible{outline:3px solid #ffb38f;outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="hwrap">
+<div class="avatar" aria-hidden="true">LR</div>
+<div><h1>Lucas Roberto – Corrida</h1><div class="sub">v2 · GPX pelo computador · sem credenciais embutidas</div></div>
+<nav role="tablist" aria-label="Seções">
+<button role="tab" data-tab="inicio" aria-selected="true">Início</button>
+<button role="tab" data-tab="nova" aria-selected="false">Nova Corrida</button>
+<button role="tab" data-tab="historico" aria-selected="false">Histórico &amp; Zonas</button>
+<button role="tab" data-tab="treinador" aria-selected="false">Treinador</button>
+<button role="tab" data-tab="carga" aria-selected="false">Carga &amp; Fadiga</button>
+<button role="tab" data-tab="mudou" aria-selected="false">O que mudou</button>
+<button id="darkBtn" class="btn ghost small" aria-label="Alternar modo escuro">🌙</button>
+</nav></div></header>
+
+<main>
+<section id="tab-inicio" role="tabpanel">
+<div class="grid g4" id="stats"></div>
+<div class="panel"><h2>Semana</h2><p class="muted">Agenda editável — padrão atual: terça à noite HIIT, quarta de manhã Z2, domingo de manhã longão. Toque num dia para trocar o treino.</p><div class="week" id="week"></div></div>
+<div class="panel"><h2>Últimas corridas</h2><div id="recent"></div></div>
+</section>
+
+<section id="tab-nova" role="tabpanel" hidden>
+<div class="panel"><h2>Importar GPX em lote (computador)</h2>
+<p class="muted">Arraste vários arquivos <b>.gpx</b> de uma vez ou selecione-os. Extraímos distância, tempo total e em movimento, pausas, splits por km, elevação, FC e zonas, cadência, rota, melhores esforços, tiros, categoria automática e TSS. Nada sai do seu navegador.</p>
+<div class="drop" id="drop" tabindex="0" aria-label="Área para soltar arquivos GPX">
+<p style="font-size:34px;margin:0">📍</p><p><b>Solte os arquivos .gpx aqui</b></p>
+<button class="btn" id="pickBtn">Selecionar arquivos GPX</button>
+<input type="file" id="fileInput" accept=".gpx" multiple hidden>
+</div>
+<div id="preview"></div></div>
+
+<div class="panel"><h2>Registro manual</h2>
+<form id="manualForm"><div class="grid g3">
+<label class="f">Data<input type="date" name="date" required></label>
+<label class="f">Distância (km)<input type="number" name="km" step="0.01" min="0.1" required></label>
+<label class="f">Tempo (min)<input type="number" name="min" step="0.1" min="1" required></label>
+<label class="f">Categoria<select name="cat"><option>Contínuo Negativo</option><option>HIIT / Intervalado</option><option>Rodagem Regenerativa</option><option>Rodagem Estável</option><option>Progressivo</option></select></label>
+<label class="f">PSE (1–10)<input type="number" name="rpe" min="1" max="10"></label>
+<label class="f">Notas<input type="text" name="notes"></label>
+</div><button class="btn" type="submit">Salvar corrida</button></form></div>
+</section>
+
+<section id="tab-historico" role="tabpanel" hidden>
+<div class="panel"><h2>Histórico</h2>
+<div class="row"><button class="btn ghost small" id="exportCsv">Exportar CSV</button>
+<button class="btn ghost small" id="exportJson">Backup JSON</button>
+<button class="btn ghost small" id="importJsonBtn">Restaurar backup</button>
+<input type="file" id="jsonInput" accept=".json" hidden>
+<button class="btn ghost small" id="demoBtn">Carregar demonstração</button>
+<button class="btn ghost small" id="clearBtn">Apagar tudo</button></div>
+<div id="history" style="margin-top:12px;overflow-x:auto"></div></div>
+<div class="panel"><h2>Zonas de pace</h2>
+<label class="f" style="max-width:280px">Pace de limiar (min/km, ex.: 5:30)<input id="threshold" value="5:30"></label>
+<div id="zones"></div>
+<h3>Tempo por zona (splits importados)</h3><div class="zonebar" id="zoneBar"></div>
+<div class="legend"><span><span class="dot z1"></span>Z1</span><span><span class="dot z2"></span>Z2</span><span><span class="dot z3"></span>Z3</span><span><span class="dot z4"></span>Z4</span><span><span class="dot z5"></span>Z5</span></div>
+<div id="zoneTimes" class="muted"></div></div>
+</section>
+
+<section id="tab-treinador" role="tabpanel" hidden>
+<div class="grid g3" id="coachStats"></div>
+<div class="panel"><h2>Meta e progressão</h2><div id="goal"></div>
+<h3>Simulador de prova</h3><div class="grid g3">
+<label class="f">Distância (km)<input type="number" id="simKm" value="5" step="0.1" min="1"></label>
+<label class="f">Pace alvo (min/km)<input id="simPace" value="5:55"></label>
+<div><span class="label">Tempo estimado</span><div class="stat" id="simOut">—</div></div></div>
+<p class="muted">Mesociclo 3:1 — três semanas de construção e uma de descarga. No longão, split negativo controlado: abrir fácil (perto de 6:00/km se estiver em Z1/Z2) e fechar sem passar de ~7/10 na maioria das semanas.</p></div>
+</section>
+
+<section id="tab-carga" role="tabpanel" hidden>
+<div class="panel"><h2>PMC — CTL / ATL / TSB</h2><canvas id="pmc" width="1000" height="220" aria-label="Gráfico de carga e fadiga"></canvas>
+<div class="legend"><span><span class="dot" style="background:#1a96d4"></span>CTL (forma, 42d)</span><span><span class="dot" style="background:#fc4c02"></span>ATL (fadiga, 7d)</span><span><span class="dot" style="background:#2ca02c"></span>TSB (frescor)</span></div>
+<div id="pmcNow" style="margin-top:10px"></div></div>
+</section>
+
+<section id="tab-mudou" role="tabpanel" hidden>
+<div class="panel"><h2>O que mudou vs. projeto original</h2>
+<h3>Preservado</h3><p>Identidade visual clara com laranja Strava, badges por categoria, cores de zonas, agenda semanal, categorias, VDOT, zonas por limiar, PMC CTL/ATL/TSB, mesociclo 3:1 e simulador de prova.</p>
+<h3>Melhorado nesta v2</h3><ul>
+<li>Importação GPX <b>em lote pelo computador</b>, com pré-visualização, relatório por arquivo e detecção de duplicatas.</li>
+<li>Métricas assimiladas do GPX: tempo em movimento, pausas, splits, elevação, FC/zonas, cadência, rota, melhores esforços, tiros e categoria automática.</li>
+<li>Agenda com dias editáveis (terça HIIT, quarta Z2, domingo longão) em vez de dias fixos no código.</li>
+<li>Acessibilidade (abas, foco visível, rótulos), modo escuro opcional e layout de computador.</li>
+<li>Backup/restauração JSON e exportação CSV; dados só no navegador (localStorage).</li>
+<li><b>Nenhuma credencial embutida</b> — sem chaves de Supabase/Intervals/Strava no código.</li></ul>
+<h3>Limites conhecidos</h3><p>Sincronização direta com Strava exige OAuth no seu app Strava; por enquanto a entrada é GPX/manual. Arquivos .gpx pessoais ficam fora do repositório (ver <code>.gitignore</code>).</p>
+<p class="muted">Atualizamos juntos nesta pasta <code>v2/</code>: você pede, eu preparo, você aprova o commit.</p></div>
+</section>
+</main>
+
+<dialog id="detail" aria-label="Detalhes da corrida"></dialog>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const LS="corrida-v2-runs", LS_SET="corrida-v2-settings";
+let runs=JSON.parse(localStorage.getItem(LS)||"[]");
+let settings=JSON.parse(localStorage.getItem(LS_SET)||'{"threshold":"5:30","dark":false,"agenda":{"2":"HIIT / Intervalado","3":"Rodagem Regenerativa","0":"Contínuo Negativo"}}');
+const save=()=>{localStorage.setItem(LS,JSON.stringify(runs));localStorage.setItem(LS_SET,JSON.stringify(settings))};
+const fmtPace=s=>{if(!isFinite(s)||s<=0)return"—";const m=Math.floor(s/60),r=Math.round(s%60);return m+":"+(r<10?"0":"")+r+"/km"};
+const fmtTime=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return (h?h+":":"")+(h&&m<10?"0":"")+m+":"+(r<10?"0":"")+r};
+const parsePace=t=>{const[a,b]=String(t).split(":").map(Number);return a*60+(b||0)};
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const badge=c=>({"Contínuo Negativo":"b-cont","HIIT / Intervalado":"b-hiit","Rodagem Regenerativa":"b-reg","Rodagem Estável":"b-est","Progressivo":"b-prog"}[c]||"b-est");
+const hav=(a,b)=>{const R=6371000,d=x=>x*Math.PI/180;const s=Math.sin(d(b.lat-a.lat)/2)**2+Math.cos(d(a.lat))*Math.cos(d(b.lat))*Math.sin(d(b.lon-a.lon)/2)**2;return 2*R*Math.asin(Math.sqrt(s))};
+
+/* ---------- GPX ---------- */
+function parseGPX(text,name){
+ const doc=new DOMParser().parseFromString(text,"application/xml");
+ const pts=[...doc.getElementsByTagName("trkpt")].map(p=>{
+   const ext=t=>{const e=p.getElementsByTagNameNS("*",t)[0];return e?parseFloat(e.textContent):null};
+   return{lat:+p.getAttribute("lat"),lon:+p.getAttribute("lon"),
+     ele:parseFloat(p.getElementsByTagName("ele")[0]?.textContent)||0,
+     t:new Date(p.getElementsByTagName("time")[0]?.textContent).getTime(),
+     hr:ext("hr"),cad:ext("cad")};
+ }).filter(p=>isFinite(p.lat)&&isFinite(p.t));
+ if(pts.length<2)throw new Error("sem pontos de trilha");
+ let dist=0,moving=0,gain=0,loss=0;const cum=[0];
+ for(let i=1;i<pts.length;i++){const d=hav(pts[i-1],pts[i]),dt=(pts[i].t-pts[i-1].t)/1000;
+   dist+=d;cum.push(dist);if(dt>0&&d/dt>0.5)moving+=dt;
+   const de=pts[i].ele-pts[i-1].ele;if(de>0)gain+=de;else loss-=de;}
+ const total=(pts.at(-1).t-pts[0].t)/1000, km=dist/1000;
+ const splits=[];let start=0;
+ for(let k=1;k<=Math.floor(km);k++){let i=cum.findIndex(c=>c>=k*1000);if(i<0)i=pts.length-1;
+   const sec=(pts[i].t-pts[start].t)/1000;splits.push({km:k,sec,pace:sec});start=i;}
+ const best={};[400,1000,5000].forEach(target=>{let j=0,b=null;
+   for(let i=0;i<pts.length;i++){while(cum[i]-cum[j]>target)j++;
+     if(cum[i]-cum[j]>=target*0.98){const sec=(pts[i].t-pts[j].t)/1000*(target/(cum[i]-cum[j]));if(!b||sec<b)b=sec;}}
+   if(b)best[target]=b;});
+ const hrs=pts.map(p=>p.hr).filter(Boolean),cads=pts.map(p=>p.cad).filter(Boolean);
+ const fast=splits.filter(s=>s.pace<parsePace(settings.threshold)).length;
+ const first=splits[0]?.pace,last=splits.at(-1)?.pace;
+ let cat="Rodagem Estável";
+ if(fast>=2&&splits.length>=3)cat="HIIT / Intervalado";
+ else if(last&&first&&last<first-25)cat="Progressivo";
+ else if(last&&first&&last<first-8)cat="Contínuo Negativo";
+ else if(km>0&&moving/km>parsePace(settings.threshold)+75)cat="Rodagem Regenerativa";
+ const thr=parsePace(settings.threshold),pace=moving/km;
+ const tss=Math.round((moving/3600)*Math.pow(thr/pace,2)*100);
+ return{id:Date.now()+Math.random().toString(36).slice(2,7),name:name.replace(/\.gpx$/i,""),
+  date:new Date(pts[0].t).toISOString(),km:+km.toFixed(2),sec:Math.round(moving),totalSec:Math.round(total),
+  pauseSec:Math.max(0,Math.round(total-moving)),pace:Math.round(pace),gain:Math.round(gain),loss:Math.round(loss),
+  hrAvg:hrs.length?Math.round(hrs.reduce((a,b)=>a+b)/hrs.length):null,hrMax:hrs.length?Math.max(...hrs):null,
+  cadAvg:cads.length?Math.round(cads.reduce((a,b)=>a+b)/cads.length):null,
+  splits,best,cat,tss,route:pts.filter((_,i)=>i%Math.ceil(pts.length/300)===0).map(p=>[+p.lat.toFixed(5),+p.lon.toFixed(5)])};
+}
+const isDup=r=>runs.some(x=>Math.abs(new Date(x.date)-new Date(r.date))<60000&&Math.abs(x.km-r.km)<0.05);
+
+let pending=[];
+async function handleFiles(files){
+ pending=[];const report=[];
+ for(const f of files){try{const r=parseGPX(await f.text(),f.name);
+   const dup=isDup(r)||pending.some(p=>Math.abs(new Date(p.date)-new Date(r.date))<60000&&Math.abs(p.km-r.km)<0.05);
+   report.push({file:f.name,run:r,status:dup?"duplicado":"pronto"});if(!dup)pending.push(r);
+ }catch(e){report.push({file:f.name,status:"erro: "+e.message});}}
+ $("#preview").innerHTML=`<h3>Pré-visualização do lote</h3><div style="overflow-x:auto"><table>
+ <tr><th>Arquivo</th><th>Data</th><th>Dist.</th><th>Movimento</th><th>Pace</th><th>FC</th><th>Categoria</th><th>Status</th></tr>
+ ${report.map(r=>`<tr><td>${esc(r.file)}</td><td>${r.run?new Date(r.run.date).toLocaleDateString("pt-BR"):"—"}</td>
+ <td>${r.run?r.run.km+" km":"—"}</td><td>${r.run?fmtTime(r.run.sec):"—"}</td><td>${r.run?fmtPace(r.run.pace):"—"}</td>
+ <td>${r.run?.hrAvg??"—"}</td><td>${r.run?`<span class="badge ${badge(r.run.cat)}">${r.run.cat}</span>`:"—"}</td><td>${esc(r.status)}</td></tr>`).join("")}
+ </table></div>
+ ${pending.length?`<p class="row" style="margin-top:12px"><button class="btn" id="confirmImport">Importar ${pending.length} corrida(s)</button>
+ <label class="muted"><input type="checkbox" id="dropDemo" style="width:auto"> remover demonstração</label></p>`:""}`;
+ const b=$("#confirmImport");if(b)b.onclick=()=>{if($("#dropDemo")?.checked)runs=runs.filter(r=>!r.demo);
+   runs=[...pending,...runs].sort((a,b)=>new Date(b.date)-new Date(a.date));pending=[];save();render();
+   $("#preview").innerHTML="<p><b>Importado.</b> Veja em Histórico &amp; Zonas.</p>";};
+}
+$("#pickBtn").onclick=()=>$("#fileInput").click();
+$("#fileInput").onchange=e=>handleFiles([...e.target.files]);
+const drop=$("#drop");
+["dragover","dragenter"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over")}));
+["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over")}));
+drop.addEventListener("drop",e=>handleFiles([...e.dataTransfer.files].filter(f=>/\.gpx$/i.test(f.name))));
+
+/* ---------- Métricas derivadas ---------- */
+function vdot(){let best=null;runs.forEach(r=>{if(r.best?.[5000]&&(!best||r.best[5000]<best))best=r.best[5000];
+ if(r.km>=4.8&&r.km<=5.4&&(!best||r.sec<best))best=r.sec;});
+ if(!best)return null;const v=5000/(best/60); // m/min
+ const vo2=-4.6+0.182258*v+0.000104*v*v,frac=0.8+0.1894393*Math.exp(-0.012778*best/60)+0.2989558*Math.exp(-0.1932605*best/60);
+ return Math.round(vo2/frac*10)/10;}
+function pmc(){const byDay={};runs.forEach(r=>{const d=r.date.slice(0,10);byDay[d]=(byDay[d]||0)+(r.tss||0)});
+ const days=Object.keys(byDay).sort();if(!days.length)return[];
+ let ctl=0,atl=0;const out=[];const start=new Date(days[0]),end=new Date();
+ for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1)){const k=d.toISOString().slice(0,10),t=byDay[k]||0;
+  ctl+=(t-ctl)/42;atl+=(t-atl)/7;out.push({date:k,ctl,atl,tsb:ctl-atl});}return out;}
+function zoneOf(pace){const t=parsePace(settings.threshold);
+ return pace>t*1.29?1:pace>t*1.14?2:pace>t*1.0?3:pace>t*0.93?4:5;}
+
+/* ---------- Render ---------- */
+function runRow(r){return`<tr><td>${new Date(r.date).toLocaleDateString("pt-BR")}</td>
+<td><span class="badge ${badge(r.cat)}">${esc(r.cat)}</span><br><span class="muted">${esc(r.name||"")}${r.demo?" · demo":""}</span></td>
+<td>${r.km} km</td><td>${fmtTime(r.sec)}</td><td>${fmtPace(r.pace)}</td><td>${r.hrAvg??"—"}</td><td>${r.tss??"—"}</td>
+<td class="row"><button class="btn ghost small" data-detail="${r.id}">Detalhes</button>
+<button class="btn ghost small" data-del="${r.id}" aria-label="Excluir corrida">✕</button></td></tr>`}
+function render(){
+ const km=runs.reduce((a,r)=>a+r.km,0),sec=runs.reduce((a,r)=>a+r.sec,0);
+ const p=pmc(),now=p.at(-1);
+ $("#stats").innerHTML=[["Corridas",runs.length],["Volume total",km.toFixed(1)+" km"],
+  ["Tempo em movimento",fmtTime(sec)],["TSB (frescor)",now?Math.round(now.tsb):"—"]]
+  .map(([l,v])=>`<div class="panel"><div class="label">${l}</div><div class="stat">${v}</div></div>`).join("");
+ const names=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"],today=new Date().getDay();
+ $("#week").innerHTML=names.map((n,i)=>`<div class="day ${i===today?"today":""}"><b>${n}</b>
+  <p>${settings.agenda[i]?`<span class="badge ${badge(settings.agenda[i])}">${settings.agenda[i]}</span>`:'<span class="muted">Descanso</span>'}</p>
+  <select data-day="${i}" aria-label="Treino de ${n}"><option value="">Descanso</option>
+  ${["HIIT / Intervalado","Rodagem Regenerativa","Contínuo Negativo","Rodagem Estável","Progressivo"]
+    .map(c=>`<option ${settings.agenda[i]===c?"selected":""}>${c}</option>`).join("")}</select></div>`).join("");
+ $$("#week select").forEach(s=>s.onchange=()=>{settings.agenda[s.dataset.day]=s.value||undefined;save();render()});
+ $("#recent").innerHTML=runs.length?`<div style="overflow-x:auto"><table><tr><th>Data</th><th>Categoria</th><th>Dist.</th><th>Tempo</th><th>Pace</th><th>FC</th><th>TSS</th><th></th></tr>${runs.slice(0,5).map(runRow).join("")}</table></div>`
+  :'<p class="muted">Nenhuma corrida ainda. Importe seus GPX em <b>Nova Corrida</b> pelo computador.</p>';
+ $("#history").innerHTML=runs.length?`<table><tr><th>Data</th><th>Categoria</th><th>Dist.</th><th>Tempo</th><th>Pace</th><th>FC</th><th>TSS</th><th></th></tr>${runs.map(runRow).join("")}</table>`
+  :'<p class="muted">Histórico vazio.</p>';
+ $$("[data-del]").forEach(b=>b.onclick=()=>{runs=runs.filter(r=>r.id!==b.dataset.del);save();render()});
+ $$("[data-detail]").forEach(b=>b.onclick=()=>detail(runs.find(r=>r.id===b.dataset.detail)));
+ const t=parsePace(settings.threshold);$("#threshold").value=settings.threshold;
+ $("#zones").innerHTML=[["Z1",t*1.29,null],["Z2",t*1.14,t*1.29],["Z3",t,t*1.14],["Z4",t*0.93,t],["Z5",null,t*0.93]]
+  .map(([z,a,b],i)=>`<p><span class="dot z${i+1}"></span><b>${z}</b> ${a&&b?fmtPace(a)+" – "+fmtPace(b):a?"mais lento que "+fmtPace(a):"mais rápido que "+fmtPace(b)}</p>`).join("");
+ const zt=[0,0,0,0,0];runs.forEach(r=>(r.splits||[]).forEach(s=>zt[zoneOf(s.pace)-1]+=s.sec));
+ const ztot=zt.reduce((a,b)=>a+b,0)||1;
+ $("#zoneBar").innerHTML=zt.map((v,i)=>`<div class="z${i+1}" style="width:${v/ztot*100}%"></div>`).join("");
+ $("#zoneTimes").textContent=zt.map((v,i)=>`Z${i+1}: ${fmtTime(v)} (${Math.round(v/ztot*100)}%)`).join(" · ");
+ const v=vdot();
+ $("#coachStats").innerHTML=[["VDOT (melhor 5 km)",v??"—"],["Pace de limiar",fmtPace(t)],
+  ["Meta", "5 km contínuos · 5:55/km"]].map(([l,x])=>`<div class="panel"><div class="label">${l}</div><div class="stat">${x}</div></div>`).join("");
+ const best5=Math.min(...runs.map(r=>r.best?.[5000]||Infinity));
+ $("#goal").innerHTML=isFinite(best5)?`<p>Melhor 5 km assimilado: <b>${fmtTime(best5)}</b> (${fmtPace(best5/5)}). Meta a 5:55/km = <b>29:35</b>.</p>`
+  :'<p class="muted">Importe um GPX com pelo menos 5 km para calibrar VDOT e a meta.</p>';
+ sim();drawPMC(p);
+ $("#pmcNow").innerHTML=now?`<p>CTL <b>${Math.round(now.ctl)}</b> · ATL <b>${Math.round(now.atl)}</b> · TSB <b>${Math.round(now.tsb)}</b> ${now.tsb<-15?"— fadiga alta, priorize o Z2 fácil.":now.tsb>5?"— fresco para qualidade.":"— equilíbrio ok."}</p>`:'<p class="muted">Sem dados de carga ainda.</p>';
+}
+function detail(r){if(!r)return;const d=$("#detail");
+ const route=r.route?.length?(()=>{const la=r.route.map(p=>p[0]),lo=r.route.map(p=>p[1]);
+  const x=v=>((v-Math.min(...lo))/(Math.max(...lo)-Math.min(...lo)||1)*560+20).toFixed(1);
+  const y=v=>(180-(v-Math.min(...la))/(Math.max(...la)-Math.min(...la)||1)*160).toFixed(1);
+  return`<svg viewBox="0 0 600 200" style="width:100%;background:var(--soft);border-radius:12px" role="img" aria-label="Rota da corrida"><polyline fill="none" stroke="#fc4c02" stroke-width="3" points="${r.route.map(p=>x(p[1])+","+y(p[0])).join(" ")}"/></svg>`;})():"";
+ d.innerHTML=`<div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(r.name||r.cat)}</h2>
+ <button class="btn ghost small" onclick="this.closest('dialog').close()">Fechar</button></div>
+ <p><span class="badge ${badge(r.cat)}">${esc(r.cat)}</span> ${new Date(r.date).toLocaleString("pt-BR")}</p>${route}
+ <div class="grid g4" style="margin-top:12px">${[["Distância",r.km+" km"],["Movimento",fmtTime(r.sec)],
+ ["Pace médio",fmtPace(r.pace)],["Pausas",fmtTime(r.pauseSec||0)],["Elevação","+"+(r.gain||0)+" / −"+(r.loss||0)+" m"],
+ ["FC média/máx",(r.hrAvg??"—")+" / "+(r.hrMax??"—")],["Cadência",r.cadAvg??"—"],["TSS",r.tss??"—"]]
+ .map(([l,v])=>`<div><div class="label">${l}</div><b>${v}</b></div>`).join("")}</div>
+ ${r.best&&Object.keys(r.best).length?`<h3>Melhores esforços</h3><p>${Object.entries(r.best).map(([k,v])=>`${k>=1000?k/1000+" km":k+" m"}: <b>${fmtTime(v)}</b>`).join(" · ")}</p>`:""}
+ ${r.splits?.length?`<h3>Splits</h3><table><tr><th>Km</th><th>Tempo</th><th>Pace</th><th>Zona</th></tr>
+ ${r.splits.map(s=>`<tr><td>${s.km}</td><td>${fmtTime(s.sec)}</td><td>${fmtPace(s.pace)}</td><td>Z${zoneOf(s.pace)}</td></tr>`).join("")}</table>`:""}`;
+ d.showModal();}
+function drawPMC(p){const c=$("#pmc"),x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);if(!p.length)return;
+ const max=Math.max(...p.flatMap(d=>[d.ctl,d.atl]),10),min=Math.min(...p.map(d=>d.tsb),0);
+ const line=(key,color)=>{x.beginPath();x.strokeStyle=color;x.lineWidth=2.5;
+  p.forEach((d,i)=>{const px=i/(p.length-1||1)*(c.width-20)+10,py=c.height-15-((d[key]-min)/(max-min))*(c.height-30);
+   i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();};
+ line("ctl","#1a96d4");line("atl","#fc4c02");line("tsb","#2ca02c");}
+function sim(){const km=+$("#simKm").value||0;$("#simOut").textContent=fmtTime(km*parsePace($("#simPace").value||"6:00"));}
+["simKm","simPace"].forEach(id=>$("#"+id).addEventListener("input",sim));
+$("#threshold").addEventListener("change",e=>{settings.threshold=e.target.value;save();render()});
+
+/* ---------- Ações ---------- */
+$$("nav [data-tab]").forEach(b=>b.onclick=()=>{$$("nav [data-tab]").forEach(x=>x.setAttribute("aria-selected",x===b));
+ ["inicio","nova","historico","treinador","carga","mudou"].forEach(t=>$("#tab-"+t).hidden=t!==b.dataset.tab);});
+document.body.classList.toggle("dark",!!settings.dark);
+$("#darkBtn").onclick=()=>{settings.dark=!settings.dark;document.body.classList.toggle("dark",settings.dark);save()};
+$("#manualForm").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
+ const km=+f.get("km"),sec=+f.get("min")*60,pace=sec/km,thr=parsePace(settings.threshold);
+ runs.unshift({id:Date.now()+"",name:f.get("notes")||"Manual",date:new Date(f.get("date")+"T12:00").toISOString(),
+  km,sec,totalSec:sec,pauseSec:0,pace:Math.round(pace),gain:0,loss:0,hrAvg:null,hrMax:null,cadAvg:null,
+  splits:[],best:{},cat:f.get("cat"),tss:Math.round(sec/3600*Math.pow(thr/pace,2)*100),route:[]});
+ runs.sort((a,b)=>new Date(b.date)-new Date(a.date));save();render();e.target.reset();alert("Corrida salva.");};
+const download=(name,text,type)=>{const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();};
+$("#exportCsv").onclick=()=>download("corridas.csv",
+ "data,categoria,km,tempo_seg,pace_seg_km,fc_media,tss\n"+runs.map(r=>[r.date,r.cat,r.km,r.sec,r.pace,r.hrAvg||"",r.tss||""].join(",")).join("\n"),"text/csv");
+$("#exportJson").onclick=()=>download("corrida-v2-backup.json",JSON.stringify({runs,settings},null,2),"application/json");
+$("#importJsonBtn").onclick=()=>$("#jsonInput").click();
+$("#jsonInput").onchange=async e=>{const d=JSON.parse(await e.target.files[0].text());
+ runs=d.runs||runs;settings={...settings,...(d.settings||{})};save();render();};
+$("#clearBtn").onclick=()=>{if(confirm("Apagar todas as corridas deste navegador?")){runs=[];save();render();}};
+$("#demoBtn").onclick=()=>{const cats=["HIIT / Intervalado","Rodagem Regenerativa","Contínuo Negativo"];
+ for(let i=0;i<6;i++){const km=3+i*0.7,pace=360-i*7,sec=Math.round(km*pace);
+  runs.push({id:"demo"+i+Date.now(),demo:true,name:"Demonstração",date:new Date(Date.now()-i*3*864e5).toISOString(),
+   km:+km.toFixed(2),sec,totalSec:sec,pauseSec:0,pace,gain:20,loss:18,hrAvg:150,hrMax:172,cadAvg:168,
+   splits:Array.from({length:Math.floor(km)},(_,k)=>({km:k+1,sec:pace-k*4,pace:pace-k*4})),
+   best:km>=5?{5000:sec-60}:{},cat:cats[i%3],tss:Math.round(sec/36),route:[]});}
+ runs.sort((a,b)=>new Date(b.date)-new Date(a.date));save();render();};
+render();
+</script>
+</body>
+</html>
