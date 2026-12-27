@@ -1,0 +1,5 @@
+# Dados pessoais de corrida não vão para o repositório
+gpx-inbox/*.gpx
+*.gpx
+.env
+.env.*
