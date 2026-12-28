@@ -6247,6 +6247,13 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         if (z.id === 'Z4' || z.id === 'Z5') forte += z.sec || 0; }); });
     const pLeve = total ? Math.round(leve / total * 100) : 0, pForte = total ? Math.round(forte / total * 100) : 0;
     box.innerHTML = `
+      <div class="section-heading"><span>Semana em números · 80/20</span></div>
+      <div class="panel-box">
+        <p><b>Agenda:</b> ${(schedule||[]).reduce((a,s)=>a+(parseVolumeRange(s.volumeTarget).ceiling||0),0).toFixed(1).replace('.',',')} km projetados (alvo do mesociclo: 15,5 km) ·
+        planejado <b>${(()=>{const tot=(schedule||[]).reduce((a,s)=>a+(parseVolumeRange(s.volumeTarget).ceiling||0),0);const f=(schedule||[]).filter(s=>/HIIT|Intervalado/i.test(s.category)).reduce((a,s)=>a+(parseVolumeRange(s.volumeTarget).ceiling||0),0);return tot?Math.round((tot-f)/tot*100)+'/'+Math.round(f/tot*100):'—';})()}</b> leve/forte (meta 80/20) ·
+        executado <b>${pLeve}% leve · ${pForte}% forte</b>.</p>
+        <p style="color:var(--text-muted)">Atualiza sozinho quando você muda os km na agenda. Zona por pace superestima o forte nos tiros — some o esforço percebido.</p>
+      </div>
       <div class="section-heading"><span>Calendário de provas</span></div>
       <div class="panel-box"><div class="polish-grid">
         <label>Nome da prova<input id="raceNome" placeholder="Ex.: Corrida 10k"></label>
@@ -6255,13 +6262,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         <label>Pace alvo (mm:ss/km)<input id="racePace" placeholder="Ex.: 5:30"></label>
       </div><button class="btn btn-primary" style="margin-top:12px" onclick="addRaceV2()">Adicionar prova e calcular paces</button></div>
       ${raceHtml}
-      <div class="section-heading"><span>Semana em números · 80/20</span></div>
-      <div class="panel-box">
-        <p><b>Agenda:</b> ${(schedule||[]).reduce((a,s)=>a+(parseVolumeRange(s.volumeTarget).ceiling||0),0).toFixed(1).replace('.',',')} km projetados (alvo do mesociclo: 15,5 km) ·
-        planejado <b>${(()=>{const tot=(schedule||[]).reduce((a,s)=>a+(parseVolumeRange(s.volumeTarget).ceiling||0),0);const f=(schedule||[]).filter(s=>/HIIT|Intervalado/i.test(s.category)).reduce((a,s)=>a+(parseVolumeRange(s.volumeTarget).ceiling||0),0);return tot?Math.round((tot-f)/tot*100)+'/'+Math.round(f/tot*100):'—';})()}</b> leve/forte (meta 80/20) ·
-        executado <b>${pLeve}% leve · ${pForte}% forte</b>.</p>
-        <p style="color:var(--text-muted)">Atualiza sozinho quando você muda os km na agenda. Zona por pace superestima o forte nos tiros — some o esforço percebido.</p>
-      </div>`;
+      `;
   }
   async function addRaceV2() {
     const nome = document.getElementById('raceNome').value.trim(), date = document.getElementById('raceData').value;
