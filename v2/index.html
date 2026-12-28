@@ -1060,6 +1060,14 @@
     .pacer-step-pill.done { opacity: 0.45; text-decoration: line-through; }
   @media (max-width:860px){.nav-links{flex-wrap:nowrap !important;overflow-x:auto;width:100%;padding-bottom:4px}.nav-btn{white-space:nowrap}}
 </style>
+<meta name="theme-color" content="#fc4c02">
+<link rel="manifest" href='data:application/manifest+json,{"name":"Lucas Roberto Corrida v2","short_name":"Corrida v2","start_url":".","display":"standalone","background_color":"#f4f4f6","theme_color":"#fc4c02","icons":[{"src":"data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2248%22 fill=%22%23fc4c02%22/><text x=%2250%22 y=%2262%22 font-size=%2236%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22Arial%22 font-weight=%22bold%22>LR</text></svg>","sizes":"any","type":"image/svg+xml"}]}'>
+<style>:focus-visible{outline:3px solid #ffb38f;outline-offset:2px}
+details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:700;color:var(--text-muted);padding:8px 2px}
+.polish-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.polish-grid label{font-size:.8rem;font-weight:700;color:var(--text-muted);display:flex;flex-direction:column;gap:5px}
+.polish-grid select,.polish-grid input{padding:9px;border:1px solid var(--border-strong);border-radius:6px;background:#fff}
+</style>
 </head>
 <body>
 
@@ -4732,7 +4740,8 @@
 
     const points = trkpts.map(pt => {
       const eleEl = pt.getElementsByTagName('ele')[0], timeEl = pt.getElementsByTagName('time')[0];
-      return { lat: parseFloat(pt.getAttribute('lat')), lon: parseFloat(pt.getAttribute('lon')), ele: eleEl ? parseFloat(eleEl.textContent) : 40, time: timeEl ? new Date(timeEl.textContent).getTime() : null };
+      const ext = t => { const e = pt.getElementsByTagNameNS('*', t)[0]; return e ? parseFloat(e.textContent) : null; };
+      return { lat: parseFloat(pt.getAttribute('lat')), lon: parseFloat(pt.getAttribute('lon')), ele: eleEl ? parseFloat(eleEl.textContent) : 40, time: timeEl ? new Date(timeEl.textContent).getTime() : null, hr: ext('hr'), cad: ext('cad') };
     });
 
     let runDist = 0, movingSec = 0, elevGain = 0, splits = [];
@@ -4788,9 +4797,13 @@
       });
     }
 
+    const _hrs = points.map(x => x.hr).filter(Boolean), _cads = points.map(x => x.cad).filter(Boolean);
+    const hrAvg = _hrs.length ? Math.round(_hrs.reduce((a, b) => a + b, 0) / _hrs.length) : null;
+    const hrMax = _hrs.length ? Math.max(..._hrs) : null;
+    const cadAvg = _cads.length ? Math.round(_cads.reduce((a, b) => a + b, 0) / _cads.length) : null;
     const elapsedSec = (points[0].time && points[points.length - 1].time) ? Math.max(Math.round(movingSec), Math.round((points[points.length - 1].time - points[0].time) / 1000)) : Math.round(movingSec);
     const distKm = Number((runDist / 1000).toFixed(2));
-    return {
+    return { hrAvg, hrMax, cadAvg,
       gpxName, startTimeMs: points[0].time, distanceKm: distKm, movingTimeSec: Math.round(movingSec), elapsedTimeSec: elapsedSec,
       avgPaceSec: distKm > 0 ? Math.round(movingSec / distKm) : 0, elevationM: Math.round(elevGain), calories: Math.round(distKm * 86),
       splits, manualLaps, best400: findBestEffortWindow(cumPts, 400), best1k: findBestEffortWindow(cumPts, 1000),
@@ -4823,7 +4836,7 @@
           type: schedMatch ? schedMatch.category : 'Rodagem Estável',
           distanceKm: parsed.distanceKm, movingTimeSec: parsed.movingTimeSec,
           elapsedTimeSec: parsed.elapsedTimeSec, elevationM: parsed.elevationM,
-          calories: parsed.calories, rpe: 7, notes: '',
+          calories: parsed.calories, rpe: 7, notes: parsed.hrAvg ? `[FC ${parsed.hrAvg}/${parsed.hrMax} bpm${parsed.cadAvg ? ' · Cad ' + parsed.cadAvg + ' spm' : ''}]` : '',
           splits: parsed.splits, best400: parsed.best400, best1k: parsed.best1k,
           paceStream: parsed.paceStream, routePoints: parsed.routePoints,
           manualLaps: parsed.manualLaps || []
@@ -4883,7 +4896,7 @@
       elevationM: currentGpxParsed.elevationM,
       calories: currentGpxParsed.calories,
       rpe: parseInt(document.getElementById('gpxRpe').value, 10) || 7,
-      notes: applyContextToNotes(document.getElementById('gpxNotes').value.trim(), document.getElementById('gpxContext')?.value || 'normal'),
+      notes: applyContextToNotes(document.getElementById('gpxNotes').value.trim() + (currentGpxParsed.hrAvg ? ` [FC ${currentGpxParsed.hrAvg}/${currentGpxParsed.hrMax} bpm${currentGpxParsed.cadAvg ? ' · Cad ' + currentGpxParsed.cadAvg + ' spm' : ''}]` : ''), document.getElementById('gpxContext')?.value || 'normal'),
       splits: currentGpxParsed.splits,
       best400: currentGpxParsed.best400,
       best1k: currentGpxParsed.best1k,
@@ -5975,6 +5988,135 @@
   document.getElementById('gpxDate').value = toLocalIsoDate(new Date());
   document.getElementById('pasteDate').value = toLocalIsoDate(new Date());
 
+
+
+  // ---------- Polimento v2: uma casa para cada informação + novidades ----------
+  function collapseBlock(el, titulo) {
+    if (!el || el.dataset.polished) return;
+    const det = document.createElement('details'); det.className = 'polish';
+    const sum = document.createElement('summary'); sum.textContent = titulo + ' (toque para abrir)';
+    el.parentNode.insertBefore(det, el); det.appendChild(sum); det.appendChild(el);
+    el.dataset.polished = '1';
+  }
+  function polishDedup() {
+    collapseBlock(document.getElementById('homeCalendarSlide'), 'Calendário próximos 14 dias');
+    collapseBlock(document.getElementById('unifiedHomeSummaryGrid'), 'Resumo detalhado (volume, previsão 5 km, PRs e forma)');
+    const mensal = document.getElementById('monthlyHistoryTableBody');
+    if (mensal) collapseBlock(mensal.closest('table'), 'Tabela mensal detalhada');
+    document.querySelectorAll('h3').forEach(t => {
+      if (/Relatório Estruturado de Evolução/.test(t.textContent))
+        collapseBlock(t.closest('.panel-box'), 'Relatório por categoria (também está no detalhe da corrida)');
+    });
+  }
+  function polishPanels() {
+    if (document.getElementById('polishPanel')) return;
+    const anchor = document.getElementById('todayBannerContainer'); if (!anchor) return;
+    const div = document.createElement('div'); div.id = 'polishPanel'; div.className = 'panel-box';
+    div.innerHTML = `<h3>Check-in de hoje · semana de exceção · força</h3>
+      <div class="polish-grid">
+        <label>Sono<select id="ciSono"><option value="">—</option><option>Bom</option><option>Regular</option><option>Ruim</option></select></label>
+        <label>Dor / desconforto<select id="ciDor"><option value="">—</option><option>Sem dor</option><option>Leve</option><option>Moderada</option><option>Forte</option></select></label>
+        <label>Saúde<select id="ciSaude"><option value="">—</option><option>100%</option><option>Saindo de gripe</option><option>Doente</option></select></label>
+        <label>Semana de exceção<select id="ciExcecao"><option value="">Não</option><option value="1">Sim — suspender HIIT e força</option></select></label>
+      </div>
+      <p id="ciReco" style="margin:12px 0; font-weight:600;"></p>
+      <div class="polish-grid" id="strengthBox"></div>
+      <p id="volumeAlert" style="margin-top:12px;"></p>`;
+    anchor.after(div);
+    ['ciSono','ciDor','ciSaude','ciExcecao'].forEach(id =>
+      document.getElementById(id).addEventListener('change', saveCheckinV2));
+    const feed = document.getElementById('groupedFeedContainer');
+    if (feed && !document.getElementById('searchPanel')) {
+      const sp = document.createElement('div'); sp.id = 'searchPanel'; sp.className = 'panel-box';
+      sp.innerHTML = `<h3>Buscar e comparar corridas</h3>
+        <div class="polish-grid">
+          <label>Buscar no histórico<input id="runSearch" placeholder="Ex.: progressivo, HIIT, dezembro…"></label>
+          <label>Comparar A<select id="cmpA"></select></label>
+          <label>Comparar B<select id="cmpB"></select></label>
+        </div><div id="cmpOut" style="margin-top:12px;"></div>`;
+      feed.before(sp);
+      document.getElementById('runSearch').addEventListener('input', e => {
+        const q = e.target.value.toLowerCase();
+        feed.querySelectorAll(':scope > *').forEach(el =>
+          el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none');
+      });
+      ['cmpA','cmpB'].forEach(id => document.getElementById(id).addEventListener('change', renderCompareV2));
+    }
+  }
+  function refreshPolishV2() {
+    polishDedup(); polishPanels();
+    const hoje = toLocalIsoDate(new Date());
+    const ci = (weekLog && weekLog._checkin && weekLog._checkin[hoje]) || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el && document.activeElement !== el) el.value = v || ''; };
+    set('ciSono', ci.sono); set('ciDor', ci.dor); set('ciSaude', ci.saude);
+    set('ciExcecao', weekLog && weekLog._exceptionWeek ? '1' : '');
+    const reco = document.getElementById('ciReco');
+    if (reco) reco.textContent =
+      (weekLog && weekLog._exceptionWeek) ? '⚠️ Semana de exceção ativa: sem HIIT e sem força — só regenerativo e longão leve, como combinado.'
+      : ci.saude === 'Doente' ? '🤒 Doente: descanso hoje. Treino nenhum vale atrasar a recuperação.'
+      : ci.dor === 'Forte' ? '⚠️ Dor forte: não corra hoje; mobilidade leve e observe.'
+      : ci.sono === 'Ruim' ? '😴 Sono ruim: reduza o treino de hoje para regenerativo curto.'
+      : '✅ Check-in ok — siga a agenda do dia.';
+    const sb = document.getElementById('strengthBox');
+    if (sb && !sb.dataset.done) {
+      sb.dataset.done = '1';
+      const sessoes = [['Sessão 1 · Força principal','Terra/agachamento · búlgaro · hip thrust'],
+        ['Sessão 2 · Estabilidade','Step-down lateral · monster walk · sóleo + tibialis'],
+        ['Sessão 3 · Potência','Pogo hops · jump lunge · A-skips']];
+      sb.innerHTML = sessoes.map(([t, d], i) => `<label style="border:1px solid var(--border);border-radius:8px;padding:12px;">
+        <span><input type="checkbox" data-strength="${i}" style="width:auto"> <b>${t}</b></span>
+        <span style="font-weight:400">${d}</span>
+        <select data-strength-local="${i}"><option>Casa</option><option>Academia</option></select></label>`).join('');
+      sb.querySelectorAll('[data-strength],[data-strength-local]').forEach(el =>
+        el.addEventListener('change', saveStrengthV2));
+    }
+    if (sb) { const st = (weekLog && weekLog._strength) || {};
+      sb.querySelectorAll('[data-strength]').forEach(el => el.checked = !!st[el.dataset.strength]?.done);
+      sb.querySelectorAll('[data-strength-local]').forEach(el => el.value = st[el.dataset.strengthLocal]?.local || 'Casa'); }
+    const va = document.getElementById('volumeAlert');
+    if (va && runs.length) {
+      const alvo = (schedule || []).reduce((a, s) => a + (parseFloat(String(s.volumeTarget || '').replace(',', '.')) || 0), 0);
+      const ult4 = runs.filter(r => Date.now() - new Date(r.date) < 28 * 864e5)
+        .reduce((a, r) => a + r.distanceKm, 0) / 4;
+      va.innerHTML = alvo && ult4 && alvo > ult4 * 1.2
+        ? `⚠️ <b>Divergência de volume:</b> agenda projeta ${alvo.toFixed(1)} km, ${Math.round((alvo / ult4 - 1) * 100)}% acima da sua média das últimas 4 semanas (${ult4.toFixed(1)} km/sem). Confira o alvo do mesociclo no Treinador.`
+        : '';
+    }
+    ['cmpA', 'cmpB'].forEach((id, k) => { const sel = document.getElementById(id);
+      if (sel && sel.options.length !== runs.length) {
+        sel.innerHTML = runs.map(r => `<option value="${r.id}">${r.date} · ${escapeHtml(r.title)} (${r.distanceKm.toFixed(2)} km)</option>`).join('');
+        if (runs[k]) sel.value = runs[k].id; } });
+    renderCompareV2();
+  }
+  function renderCompareV2() {
+    const out = document.getElementById('cmpOut'); if (!out) return;
+    const a = runs.find(r => r.id === document.getElementById('cmpA')?.value);
+    const b = runs.find(r => r.id === document.getElementById('cmpB')?.value);
+    if (!a || !b || a === b) { out.innerHTML = '<span style="color:var(--text-muted)">Escolha duas corridas diferentes para comparar.</span>'; return; }
+    const row = (l, x, y) => `<tr><td>${l}</td><td>${x}</td><td>${y}</td></tr>`;
+    out.innerHTML = `<table class="clean-table"><tr><th></th><th>${escapeHtml(a.title)}</th><th>${escapeHtml(b.title)}</th></tr>
+      ${row('Data', a.date, b.date)}${row('Distância', a.distanceKm.toFixed(2) + ' km', b.distanceKm.toFixed(2) + ' km')}
+      ${row('Pace médio', formatPace(a.movingTimeSec / a.distanceKm) + '/km', formatPace(b.movingTimeSec / b.distanceKm) + '/km')}
+      ${row('Elevação', (a.elevationM || 0) + ' m', (b.elevationM || 0) + ' m')}
+      ${row('PSE', (a.rpe || '—') + '/10', (b.rpe || '—') + '/10')}</table>`;
+  }
+  async function saveCheckinV2() {
+    const hoje = toLocalIsoDate(new Date());
+    weekLog = { ...weekLog, _exceptionWeek: !!document.getElementById('ciExcecao').value,
+      _checkin: { ...(weekLog._checkin || {}), [hoje]: {
+        sono: document.getElementById('ciSono').value, dor: document.getElementById('ciDor').value,
+        saude: document.getElementById('ciSaude').value } } };
+    refreshPolishV2(); await saveAllState([]);
+  }
+  async function saveStrengthV2() {
+    const st = {};
+    document.querySelectorAll('[data-strength]').forEach(el => {
+      st[el.dataset.strength] = { done: el.checked,
+        local: document.querySelector(`[data-strength-local="${el.dataset.strength}"]`).value }; });
+    weekLog = { ...weekLog, _strength: st }; await saveAllState([]);
+  }
+  const _renderAllV2 = renderAll;
+  renderAll = function () { _renderAllV2(); try { refreshPolishV2(); } catch (e) {} };
 
   // ---------- Muse dentro da v2 ----------
   function museSayV2(text, me) {
