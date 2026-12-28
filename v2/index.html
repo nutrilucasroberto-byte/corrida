@@ -58,6 +58,7 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);co
 <button role="tab" data-tab="historico" aria-selected="false">Histórico &amp; Zonas</button>
 <button role="tab" data-tab="treinador" aria-selected="false">Treinador</button>
 <button role="tab" data-tab="carga" aria-selected="false">Carga &amp; Fadiga</button>
+<button role="tab" data-tab="muse" aria-selected="false">Muse</button>
 <button role="tab" data-tab="mudou" aria-selected="false">O que mudou</button>
 <span id="cloudStatus" class="badge b-reg" role="status">Nuvem: conectando…</span>
 <button id="darkBtn" class="btn ghost small" aria-label="Alternar modo escuro">🌙</button>
@@ -131,6 +132,34 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);co
 <div class="panel"><h2>PMC — CTL / ATL / TSB</h2><canvas id="pmc" width="1000" height="220" aria-label="Gráfico de carga e fadiga"></canvas>
 <div class="legend"><span><span class="dot" style="background:#1a96d4"></span>CTL (forma, 42d)</span><span><span class="dot" style="background:#fc4c02"></span>ATL (fadiga, 7d)</span><span><span class="dot" style="background:#2ca02c"></span>TSB (frescor)</span></div>
 <div id="pmcNow" style="margin-top:10px"></div></div>
+</section>
+
+
+<section id="tab-muse" role="tabpanel" hidden>
+<div class="panel"><h2>🤖 Muse — o que eu sei sobre você</h2>
+<p class="muted">Resumo do que conversamos, dentro do seu site. Pergunte abaixo e eu respondo com os dados reais das suas corridas carregadas da nuvem. Para conversar com o Muse de verdade (memória completa e atualizada), continue no app do Muse — este painel é a versão dentro da v2.</p>
+<div class="grid g2">
+<div><h3>Seu treino</h3><ul>
+<li><b>Terça à noite:</b> HIIT · <b>Quarta de manhã:</b> Z2 · <b>Domingo de manhã:</b> longão</li>
+<li>Longão abre perto de <b>6:00/km</b> com split negativo controlado</li>
+<li>Semana de 28/12/2026: saindo de gripe — terça e quarta regenerativo, sábado longão leve</li>
+<li>Dias de força seg/qui/sex ainda são proposta, não confirmação sua</li></ul></div>
+<div><h3>Suas sessões (3 exercícios, casa e academia)</h3><ul>
+<li><b>0</b> Aquecimento/mobilidade · <b>1</b> Força principal · <b>2</b> Estabilidade</li>
+<li><b>3</b> Potência/técnica · <b>4</b> Aeróbio 80% · <b>5</b> Qualidade 20%</li>
+<li>Foco dos seus salvos: unilateral, glúteo médio, panturrilha/sóleo, pliometria, joelho/banda iliotibial</li>
+<li>Você sobe as corridas por <b>GPX pelo computador</b> e quer tudo salvo na nuvem</li></ul></div>
+</div></div>
+<div class="panel"><h2>Pergunte ao Muse da v2</h2>
+<div id="museChat" aria-live="polite" style="display:grid;gap:10px;margin-bottom:12px"></div>
+<div class="row"><input id="museInput" placeholder="Ex.: como está minha fadiga? o que treino hoje? qual meu VDOT?" aria-label="Pergunta para o Muse" style="flex:1;min-width:220px">
+<button class="btn" id="museSend">Perguntar</button></div>
+<p class="muted">Experimente: hoje · semana · fadiga · VDOT · zonas · longão · HIIT · força · gripe · meta · GPX</p></div>
+<div class="panel"><h2>Notas para o Muse lembrar</h2>
+<p class="muted">Escreva aqui o que devo guardar (dor, viagem, mudança de rotina…). Com login feito, salva na sua nuvem junto do app; sem login, fica só neste navegador.</p>
+<textarea id="museNotes" rows="4" placeholder="Ex.: joelho direito sensível esta semana…"></textarea>
+<p class="row" style="margin-top:10px"><button class="btn" id="museNotesSave">Salvar notas</button>
+<span class="muted" id="museNotesStatus"></span></p></div>
 </section>
 
 <section id="tab-mudou" role="tabpanel" hidden>
@@ -316,7 +345,7 @@ $("#threshold").addEventListener("change",e=>{settings.threshold=e.target.value;
 
 /* ---------- Ações ---------- */
 $$("nav [data-tab]").forEach(b=>b.onclick=()=>{$$("nav [data-tab]").forEach(x=>x.setAttribute("aria-selected",x===b));
- ["inicio","nova","historico","treinador","carga","mudou"].forEach(t=>$("#tab-"+t).hidden=t!==b.dataset.tab);});
+ ["inicio","nova","historico","treinador","carga","muse","mudou"].forEach(t=>$("#tab-"+t).hidden=t!==b.dataset.tab);});
 document.body.classList.toggle("dark",!!settings.dark);
 $("#darkBtn").onclick=()=>{settings.dark=!settings.dark;document.body.classList.toggle("dark",settings.dark);save()};
 $("#manualForm").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
@@ -374,6 +403,7 @@ const fromDb=row=>{const km=Number(row.distance_km)||0,sec=row.moving_time_sec||
  route:(row.route_points||[]).map(p=>Array.isArray(p)?p:[p.lat,p.lon]),notes:row.notes||"",rpe:row.rpe||null};};
 async function cloudLoad(){if(!sb||!cloudUser)return;cloudLoading=true;setCloud("carregando da nuvem…");
  try{const{data:st}=await sb.from("app_state").select("*").eq("id","lucas_main").maybeSingle();appStateRow=st||null;
+  if(st?.week_log?._museNotes!=null){settings.museNotes=st.week_log._museNotes;const ta=$('#museNotes');if(ta)ta.value=settings.museNotes;}
   if(st?.week_log?._v2Settings){settings={...settings,...st.week_log._v2Settings};
    localStorage.setItem(LS_SET,JSON.stringify(settings));}
   const{data,error}=await sb.from("runs").select("*").order("date",{ascending:false});
@@ -387,7 +417,7 @@ async function cloudLoad(){if(!sb||!cloudUser)return;cloudLoading=true;setCloud(
 async function cloudSave(){if(!sb||!cloudUser||cloudLoading)return;setCloud("salvando na nuvem…");
  try{const real=runs.filter(r=>!r.demo);
   if(real.length){const{error}=await sb.from("runs").upsert(real.map(dbRow),{onConflict:"id"});if(error)throw error;}
-  const week={...(appStateRow?.week_log||{}),_v2Settings:settings};
+  const week={...(appStateRow?.week_log||{}),_v2Settings:settings,_museNotes:settings.museNotes||''};
   const{error:e2}=await sb.from("app_state").upsert({id:"lucas_main",
    schedule:appStateRow?.schedule||[],week_log:week,updated_at:new Date().toISOString()});
   if(e2)throw e2;setCloud("conectada e sincronizada ✓");
@@ -429,6 +459,35 @@ $("#syncIntervals").onclick=async()=>{if(!cloudCfg?.intervalsApiKey){setCloud("I
   setCloud(`Intervals.icu sincronizado — ${added} corrida(s) nova(s) ✓`);
  }catch(e){setCloud("Intervals.icu: "+e.message,false);}};
 initCloud();
+
+/* ---------- Muse dentro da v2 ---------- */
+function museAnswer(q){q=q.toLowerCase();const p=pmc(),now=p.at(-1),v=vdot();
+ const day=new Date().getDay(),names=["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
+ const today=settings.agenda[day];
+ if(/hoje|treino do dia/.test(q))return `Hoje é ${names[day]}: ${today?today:"descanso"}. Nesta semana de gripe (28/12), o combinado é terça e quarta regenerativo e sábado longão leve — sem HIIT e sem força.`;
+ if(/semana|agenda/.test(q))return "Sua semana fixa: terça à noite HIIT, quarta de manhã Z2, domingo longão. Exceção desta semana (gripe): terça regen, quarta regen, sábado longão leve.";
+ if(/fadiga|tsb|carga|cansad/.test(q))return now?`Seu TSB está em ${Math.round(now.tsb)} (CTL ${Math.round(now.ctl)}, ATL ${Math.round(now.atl)}). ${now.tsb<-15?"Fadiga alta: priorize regenerativo.":now.tsb>5?"Você está fresco para qualidade.":"Equilíbrio ok."}`:"Ainda não tenho corridas carregadas para calcular sua fadiga — importe GPX ou sincronize o Intervals.icu.";
+ if(/vdot/.test(q))return v?`Seu VDOT estimado pelo melhor 5 km é ${v}.`:"Importe um GPX de pelo menos 5 km para eu calibrar seu VDOT.";
+ if(/zona/.test(q))return `Suas zonas partem do limiar ${fmtPace(parsePace(settings.threshold))}: Z2 é o regenerativo conversável, Z4–Z5 é o HIIT. Detalhe na aba Histórico & Zonas.`;
+ if(/long/.test(q))return "Longão: abre perto de 6:00/km só se estiver fácil (Z1/Z2), split negativo controlado e final até ~7/10 na maioria das semanas. Saindo da gripe, sábado é longão leve, sem forçar o fechamento.";
+ if(/hiit|tiro|interval/.test(q))return "HIIT é terça à noite, nos seus 20% de qualidade. Nesta semana de gripe ele está suspenso — volta quando você estiver 100%.";
+ if(/for[çc]a|muscula|academia|casa/.test(q))return "Força nas Sessões 1–3, 3 exercícios por sessão, versões casa e academia: principal (terra/agachamento, búlgaro, hip thrust), estabilidade e potência. Dias seg/qui/sex ainda são proposta minha.";
+ if(/gripe|doente|resfriado/.test(q))return "Saindo de gripe: regenerativos bem fáceis e curtos, longão de sábado só se estiver 100% e sem tosse no peito ou febre. Uma semana leve protege as próximas.";
+ if(/meta|objetivo|5 ?km/.test(q))return "Sua meta do projeto: 5 km contínuos sem queda de ritmo, a 5:55/km (29:35). O Treinador mostra seu melhor 5 km assimilado.";
+ if(/gpx|import|subir/.test(q))return "Na aba Nova Corrida, arraste vários .gpx pelo computador: eu extraio splits, FC, cadência, elevação e categoria, detecto duplicatas e salvo na nuvem.";
+ if(/joelho|banda|dor/.test(q))return "Seu foco de prevenção é joelho/banda iliotibial: Sessão 2 (step-down lateral, monster walk, sóleo + tibialis). Dor que muda sua passada é sinal de parar e me contar.";
+ return "Consigo responder sobre: treino de hoje, semana, fadiga/TSB, VDOT, zonas, longão, HIIT, força, gripe, meta e GPX. Para o resto, me chama no app do Muse.";}
+function museSay(text,me){const d=document.createElement("div");
+ d.style.cssText=`max-width:85%;padding:10px 14px;border-radius:14px;${me?"justify-self:end;background:#fff0e8":"justify-self:start;background:var(--soft);border:1px solid var(--line)"}`;
+ d.textContent=text;$("#museChat").appendChild(d);}
+function museAsk(){const i=$("#museInput"),q=i.value.trim();if(!q)return;
+ museSay(q,true);i.value="";setTimeout(()=>museSay(museAnswer(q)),250);}
+$("#museSend").onclick=museAsk;
+$("#museInput").addEventListener("keydown",e=>{if(e.key==="Enter")museAsk()});
+$("#museNotes").value=settings.museNotes||"";
+$("#museNotesSave").onclick=()=>{settings.museNotes=$("#museNotes").value;save();
+ $("#museNotesStatus").textContent=cloudUser?"Salvo — sincronizando com a nuvem ✓":"Salvo neste navegador (faça login para ir à nuvem)";};
+museSay("Oi, Lucas. Sei sua rotina, suas sessões e leio suas corridas da nuvem. Pergunta aí embaixo 👇");
 
 </script>
 </body>
