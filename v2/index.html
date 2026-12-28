@@ -1104,6 +1104,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         <button class="nav-btn" id="navActivities" onclick="switchView('view-activities', this)">Histórico &amp; Zonas</button>
         <button class="nav-btn" id="navFitness" onclick="switchView('view-fitness', this)">Carga &amp; Fadiga</button>
         <button class="nav-btn" id="navAddRun" onclick="switchView('view-add-run', this)">+ Nova Corrida</button>
+        <button class="nav-btn" onclick="switchView('view-perfil', this)">Perfil</button>
         <button class="nav-btn" id="navMuse" onclick="switchView('view-muse', this)">Muse</button>
       </nav>
 
@@ -1173,6 +1174,46 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       </div>
     </div>
 
+
+    <!-- TELA PERFIL (v2) -->
+    <div id="view-perfil" class="view-section hidden">
+      <div class="section-heading" style="margin-top:0;"><span>Perfil do atleta · teste de limiar, zonas e longão</span></div>
+      <div class="panel-box">
+        <h3>Teste para definir as zonas (o que conversamos)</h3>
+        <ol style="line-height:1.7; padding-left:20px;">
+          <li>Aqueça 10–15 min leve + 3–4 acelerações curtas.</li>
+          <li>Corra <b>3 km no máximo sustentável</b> (forte do início ao fim, sem sprint final) em percurso plano.</li>
+          <li>Anote o tempo total — ou escolha abaixo uma corrida já registrada como teste.</li>
+          <li>O site aplica o ajuste de <b>6%</b> sobre o pace do teste para achar o pace de referência e calcula Z1–Z5 (60–76% · 76–87% · 93–100% · 102–115% · &gt;115%).</li>
+          <li>Refaça a cada 6–8 semanas, ou após doença/pausa — não nesta semana de gripe.</li>
+        </ol>
+        <div class="polish-grid">
+          <label>Distância do teste (km)<input id="testDist" type="number" step="0.01" value="3"></label>
+          <label>Tempo do teste (mm:ss)<input id="testTime" placeholder="Ex.: 16:30"></label>
+          <label>Ou usar uma corrida registrada<select id="testRun"></select></label>
+        </div>
+        <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="saveProfileTest(false)">Salvar teste e recalcular zonas</button>
+          <button class="btn" onclick="saveProfileTest(true)">Usar corrida selecionada como teste</button>
+        </div>
+        <div id="testResult" style="margin-top:14px;"></div>
+      </div>
+      <div class="panel-box">
+        <h3>Longão personalizado</h3>
+        <div class="polish-grid">
+          <label>Modo do longão<select id="longMode" onchange="saveLongMode()">
+            <option value="split">Split negativo do início ao fim</option>
+            <option value="segurar">Segurar início/meio e acelerar no fim</option>
+            <option value="tercos">Progressivo por terços</option>
+            <option value="estavel">Estável em Z2</option>
+            <option value="bloco">Z2 + bloco final forte</option>
+          </select></label>
+          <label>Distância do longão (km)<input id="longKm" type="number" step="0.5" value="10" onchange="saveLongMode()"></label>
+        </div>
+        <div id="longPlan" style="margin-top:14px;"></div>
+        <button class="btn btn-primary" style="margin-top:10px" onclick="applyHalfRule()">Aplicar regra: regen/HIIT = metade do longão</button>
+      </div>
+    </div>
 
     <!-- TELA MUSE (v2) -->
     <div id="view-muse" class="view-section hidden">
@@ -3076,6 +3117,18 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   }
 
   function getPaceZonesDefinition() {
+    const teste = (typeof weekLog !== 'undefined' && weekLog && weekLog._profileTest) || null;
+    if (teste && teste.refPaceSec) {
+      const ref = teste.refPaceSec, pace = pct => Math.round(ref / pct);
+      const faixa = (a, b) => `${formatPace(pace(b))}–${formatPace(pace(a))}/km`;
+      return [
+        { id: 'Z1', name: 'Z1 · Recuperação (60–76%)', cls: 'z1-bg', minPace: pace(0.76), maxPace: 9999, rangeLabel: `> ${formatPace(pace(0.76))}/km` },
+        { id: 'Z2', name: 'Z2 · Aeróbico (76–87%)', cls: 'z2-bg', minPace: pace(0.87), maxPace: pace(0.76), rangeLabel: faixa(0.76, 0.87) },
+        { id: 'Z3', name: 'Z3 · Ritmo (93–100%)', cls: 'z3-bg', minPace: pace(1.00), maxPace: pace(0.93), rangeLabel: faixa(0.93, 1.00) },
+        { id: 'Z4', name: 'Z4 · Limiar (102–115%)', cls: 'z4-bg', minPace: pace(1.15), maxPace: pace(1.02), rangeLabel: faixa(1.02, 1.15) },
+        { id: 'Z5', name: 'Z5 · VO₂máx (>115%)', cls: 'z5-bg', minPace: 0, maxPace: pace(1.15), rangeLabel: `< ${formatPace(pace(1.15))}/km` }
+      ];
+    }
     const pred = computeVdotAndPredictions();
     const ltPace = Math.round(pred.pred5kPace * 1.03);
     return [
@@ -4291,7 +4344,9 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
               ${slot.isPostponed ? `<span class="badge badge-warn">↷ De ${escapeHtml(slot.originDay)}</span>` : ''}
             </div>
             <div class="sched-name" onclick="openScheduleDetail('${w.id}', '${slot.slotDateIso}', ${slot.slotIdx})">${escapeHtml(w.title)}</div>
-            <div class="sched-target">${escapeHtml(w.volumeTarget)}<br/><span style="font-weight:500; font-size:0.76rem; color:var(--text-muted);">${escapeHtml(w.paceTarget)}</span></div>
+            <div class="sched-target"><label style="font-size:.75rem;font-weight:700">Km deste treino
+              <input type="number" step="0.1" min="0" value="${(parseVolumeRange(w.volumeTarget).ceiling||'').toString().replace('.',',')}" onchange="updateSlotKm('${w.id}', this.value)" style="width:74px;padding:5px;border:1px solid var(--border-strong);border-radius:6px"></label>
+              <div style="font-size:.76rem;color:var(--text-muted)">${escapeHtml(w.volumeTarget)} · ${escapeHtml(w.paceTarget)}</div></div>
           </div>
           <div style="display:flex; flex-direction:column; gap:8px;">
             <div class="sched-actions-bar">
@@ -6009,7 +6064,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     });
   }
   function polishPanels() {
-    if (document.getElementById('polishPanel')) return;
+    if (false) return;
     const anchor = document.getElementById('todayBannerContainer'); if (!anchor) return;
     const div = document.createElement('div'); div.id = 'polishPanel'; div.className = 'panel-box';
     div.innerHTML = `<h3>Check-in de hoje · semana de exceção · força</h3>
@@ -6087,6 +6142,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         sel.innerHTML = runs.map(r => `<option value="${r.id}">${r.date} · ${escapeHtml(r.title)} (${r.distanceKm.toFixed(2)} km)</option>`).join('');
         if (runs[k]) sel.value = runs[k].id; } });
     renderCompareV2();
+    try { refreshPerfilV2(); } catch (e) {}
   }
   function renderCompareV2() {
     const out = document.getElementById('cmpOut'); if (!out) return;
@@ -6117,6 +6173,122 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   }
   const _renderAllV2 = renderAll;
   renderAll = function () { _renderAllV2(); try { refreshPolishV2(); } catch (e) {} };
+
+
+  // ---------- Perfil, provas, longão, 80/20, km editável ----------
+  async function updateSlotKm(workoutId, valor) {
+    const km = parseFloat(String(valor).replace(',', '.')); if (!km || km <= 0) return;
+    const item = schedule.find(s => s.id === workoutId); if (!item) return;
+    item.volumeTarget = km.toFixed(1).replace('.', ',') + ' km';
+    renderAll(); await saveAllState([]);
+  }
+  async function applyHalfRule() {
+    const longKm = parseFloat(document.getElementById('longKm').value) || 10;
+    schedule.forEach(s => { if (/Regenerativa|HIIT|Intervalado/i.test(s.category))
+      s.volumeTarget = (longKm / 2).toFixed(1).replace('.', ',') + ' km'; });
+    renderAll(); await saveAllState([]);
+    alert('Regra aplicada: regenerativo e HIIT com ' + (longKm / 2).toFixed(1).replace('.', ',') + ' km (metade do longão de ' + longKm + ' km).');
+  }
+  function parseMmSs(t) { const m = String(t || '').trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]\d)$|^(\d+):([0-5]\d)$/);
+    if (!m) return null; return m[4] ? (+m[4]) * 60 + (+m[5]) : ((+m[1] || 0) * 3600 + (+m[2]) * 60 + (+m[3])); }
+  async function saveProfileTest(fromRun) {
+    let dist, sec, fonte;
+    if (fromRun) { const r = runs.find(x => x.id === document.getElementById('testRun').value);
+      if (!r) return alert('Escolha uma corrida.'); dist = r.distanceKm; sec = r.movingTimeSec; fonte = r.title + ' (' + r.date + ')'; }
+    else { dist = parseFloat(document.getElementById('testDist').value);
+      sec = parseMmSs(document.getElementById('testTime').value); fonte = 'Teste manual';
+      if (!dist || !sec) return alert('Informe distância e tempo no formato mm:ss.'); }
+    const paceTeste = sec / dist, refPaceSec = Math.round(paceTeste * 1.06);
+    weekLog = { ...weekLog, _profileTest: { distKm: dist, timeSec: sec, paceTeste: Math.round(paceTeste),
+      refPaceSec, fonte, date: toLocalIsoDate(new Date()) } };
+    renderAll(); await saveAllState([]);
+  }
+  async function saveLongMode() {
+    weekLog = { ...weekLog, _longMode: document.getElementById('longMode').value,
+      _longKm: parseFloat(document.getElementById('longKm').value) || 10 };
+    refreshPerfilV2(); await saveAllState([]);
+  }
+  function longPlanHtml() {
+    const mode = (weekLog && weekLog._longMode) || 'split';
+    const km = (weekLog && weekLog._longKm) || 10;
+    const z = getPaceZonesDefinition(); const z2 = z[1].rangeLabel, z3 = z[2].rangeLabel;
+    const terco = (km / 3).toFixed(1).replace('.', ',');
+    const planos = {
+      split: `<b>Split negativo do início ao fim (${km} km):</b> comece ~6:00/km ou no topo da Z2 (${z2}) e tire 5–10 s/km a cada km, sem passar do esforço 7/10. Se o último km sair em Z3 (${z3}), que seja só a cada 2–3 semanas.`,
+      segurar: `<b>Segurar e acelerar no fim (${km} km):</b> primeiros ${(km * 0.7).toFixed(1).replace('.', ',')} km controlados em Z2 (${z2}), conversa fácil; últimos ${(km * 0.3).toFixed(1).replace('.', ',')} km progressivos até Z3 (${z3}), fechando forte sem sprint.`,
+      tercos: `<b>Progressivo por terços (${km} km):</b> ${terco} km em Z1/Z2 baixa, ${terco} km em Z2 alta (${z2}), ${terco} km em Z3 (${z3}). Cada terço tem um teto — não antecipe.`,
+      estavel: `<b>Estável em Z2 (${km} km):</b> pace constante em ${z2} do início ao fim; se a FC subir muito no mesmo pace, reduza. É o longão dos 80% fáceis.`,
+      bloco: `<b>Z2 + bloco final (${km} km):</b> ${(km - 2).toFixed(1).replace('.', ',')} km em Z2 (${z2}) + 2 km finais em ritmo de prova/Z3 (${z3}). Use perto de prova, não toda semana.` };
+    return planos[mode] || planos.split;
+  }
+  function refreshPerfilV2() {
+    const sel = document.getElementById('testRun');
+    if (sel && sel.options.length !== runs.length)
+      sel.innerHTML = runs.map(r => `<option value="${r.id}">${r.date} · ${escapeHtml(r.title)} (${r.distanceKm.toFixed(2)} km · ${formatPace(r.movingTimeSec / r.distanceKm)}/km)</option>`).join('');
+    const t = weekLog && weekLog._profileTest, out = document.getElementById('testResult');
+    if (out) out.innerHTML = t
+      ? `<p><b>Teste vigente:</b> ${escapeHtml(t.fonte)} · ${t.distKm} km a ${formatPace(t.paceTeste)}/km → referência (ajuste 6%): <b>${formatPace(t.refPaceSec)}/km</b>. As zonas de todo o site já usam esse teste.</p>`
+        + '<table class="clean-table"><tr><th>Zona</th><th>Faixa</th><th>Uso</th></tr>'
+        + getPaceZonesDefinition().map((z, i) => `<tr><td>${z.name}</td><td>${z.rangeLabel}</td><td>${['Recuperação, regenerativo', 'Base aeróbica, longão fácil', 'Ritmo controlado, bloco final', 'Limiar, tiros longos', 'VO₂máx, tiros curtos'][i]}</td></tr>`).join('') + '</table>'
+      : '<p style="color:var(--text-muted)">Nenhum teste salvo ainda — as zonas atuais vêm da previsão de 5 km. Faça o teste de 3 km quando estiver 100% e salve aqui.</p>';
+    const lm = document.getElementById('longMode'), lk = document.getElementById('longKm');
+    if (lm && document.activeElement !== lm) lm.value = (weekLog && weekLog._longMode) || 'split';
+    if (lk && document.activeElement !== lk) lk.value = (weekLog && weekLog._longKm) || 10;
+    const lp = document.getElementById('longPlan'); if (lp) lp.innerHTML = longPlanHtml();
+    refreshCoachExtrasV2();
+  }
+  function refreshCoachExtrasV2() {
+    const view = document.getElementById('view-coach'); if (!view) return;
+    let box = document.getElementById('coachExtras');
+    if (!box) { box = document.createElement('div'); box.id = 'coachExtras'; view.appendChild(box); }
+    const races = (weekLog && weekLog._races) || [];
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const raceHtml = races.map((r, i) => {
+      const dias = Math.ceil((new Date(r.date + 'T12:00') - hoje) / 864e5), semanas = Math.max(0.1, dias / 7);
+      const alvo = r.paceSec;
+      return `<div class="panel-box"><h3>🏁 ${escapeHtml(r.nome)} — ${r.date.split('-').reverse().join('/')} (${dias} dias · ${semanas.toFixed(1).replace('.', ',')} semanas)</h3>
+        <p>Meta: <b>${r.distKm} km a ${formatPace(alvo)}/km</b> (tempo ${formatDuration(alvo * r.distKm)}).</p>
+        <table class="clean-table"><tr><th>Treino</th><th>Pace alvo agora</th><th>Como evolui</th></tr>
+        <tr><td>Regenerativo/Z2</td><td>${formatPace(alvo + 75)}–${formatPace(alvo + 95)}/km</td><td>acompanha a melhora, sempre conversável</td></tr>
+        <tr><td>Longão (split negativo)</td><td>começa ${formatPace(alvo + 45)}/km → fecha ${formatPace(alvo + 10)}/km</td><td>+0,3 km/semana até ${r.distKm} km</td></tr>
+        <tr><td>Contínuo/ritmo</td><td>${formatPace(alvo + 15)}–${formatPace(alvo + 25)}/km</td><td>tirar ~2–3 s/km por semana</td></tr>
+        <tr><td>HIIT/tiros</td><td>${formatPace(alvo - 35)}–${formatPace(alvo - 20)}/km</td><td>mesmo pace, mais repetições</td></tr></table>
+        <button class="btn btn-sm" onclick="removeRaceV2(${i})">Remover prova</button></div>`; }).join('');
+    // 80/20 a partir do tempo por zona de todas as corridas
+    let leve = 0, forte = 0, total = 0;
+    runs.forEach(r => { const zs = computeRunPaceZones(r); if (!zs) return;
+      zs.forEach(z => { total += z.sec || 0;
+        if (z.id === 'Z1' || z.id === 'Z2') leve += z.sec || 0;
+        if (z.id === 'Z4' || z.id === 'Z5') forte += z.sec || 0; }); });
+    const pLeve = total ? Math.round(leve / total * 100) : 0, pForte = total ? Math.round(forte / total * 100) : 0;
+    box.innerHTML = `
+      <div class="section-heading"><span>Calendário de provas</span></div>
+      <div class="panel-box"><div class="polish-grid">
+        <label>Nome da prova<input id="raceNome" placeholder="Ex.: Corrida 10k"></label>
+        <label>Data<input id="raceData" type="date"></label>
+        <label>Distância (km)<input id="raceDist" type="number" step="0.1" value="10"></label>
+        <label>Pace alvo (mm:ss/km)<input id="racePace" placeholder="Ex.: 5:30"></label>
+      </div><button class="btn btn-primary" style="margin-top:12px" onclick="addRaceV2()">Adicionar prova e calcular paces</button></div>
+      ${raceHtml}
+      <div class="section-heading"><span>Adaptação ao 80/20</span></div>
+      <div class="panel-box">
+        <p>Hoje, pelo tempo em cada zona: <b>${pLeve}% leve (Z1–Z2)</b> · <b>${pForte}% forte (Z4–Z5)</b>. Meta do 80/20: ~80% leve, ~20% forte.</p>
+        <p>${pLeve >= 75 ? '✅ Você está adaptado: a base fácil domina e o forte é a exceção.'
+          : '⚠️ Ainda longe: o forte está comendo a base. Para adaptar sem perder qualidade: regen e longão realmente em Z2 (conversando), HIIT 1x/semana com volume curto (metade do longão) e nada de transformar o contínuo em prova. Atenção: zona por pace superestima o forte nos tiros, porque conta as acelerações e não a recuperação — use também o esforço percebido.'}</p>
+      </div>`;
+  }
+  async function addRaceV2() {
+    const nome = document.getElementById('raceNome').value.trim(), date = document.getElementById('raceData').value;
+    const distKm = parseFloat(document.getElementById('raceDist').value);
+    const paceSec = parseMmSs(document.getElementById('racePace').value);
+    if (!nome || !date || !distKm || !paceSec) return alert('Preencha nome, data, distância e pace alvo (mm:ss).');
+    weekLog = { ...weekLog, _races: [...((weekLog && weekLog._races) || []), { nome, date, distKm, paceSec }] };
+    refreshCoachExtrasV2(); await saveAllState([]);
+  }
+  async function removeRaceV2(i) {
+    weekLog = { ...weekLog, _races: (weekLog._races || []).filter((_, j) => j !== i) };
+    refreshCoachExtrasV2(); await saveAllState([]);
+  }
 
   // ---------- Muse dentro da v2 ----------
   function museSayV2(text, me) {
