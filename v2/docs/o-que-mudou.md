@@ -23,3 +23,11 @@ identidade visual clara + laranja Strava.
 - Sincronização direta com Strava exige OAuth no app Strava do Lucas;
   por enquanto a entrada é GPX/texto colado.
 - Chaves Supabase/Intervals ficam só no navegador, sem chamadas nesta versão.
+
+## 2026-12-28 — v2 refeita sobre a arquitetura completa do original
+A primeira v2 era uma reimplementação enxuta e tirou coisa demais. A pedido do
+Lucas, a v2 passou a ser o site original inteiro (agenda, treinador, histórico,
+detalhe da corrida com mapa/parciais/zonas, carga & fadiga, nova corrida),
+com as melhorias por cima: GPX em lote, mapa OpenStreetMap (CARTO exigia
+chave), correção do erro `manual_laps` ao salvar, menu mobile deslizante e
+aba Muse. A configuração de nuvem é herdada do original na mesma origem.
