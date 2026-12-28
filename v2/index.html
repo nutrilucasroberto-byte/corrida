@@ -14,7 +14,7 @@ header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px
 .hwrap{max-width:1180px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .avatar{width:40px;height:40px;border-radius:50%;background:var(--orange);color:#fff;display:grid;place-items:center;font-weight:800}
 h1{font-size:19px;margin:0}.sub{font-size:12px;color:var(--muted)}
-nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}@media(max-width:860px){nav{flex-wrap:nowrap;overflow-x:auto;width:100%;padding-bottom:4px;-webkit-overflow-scrolling:touch}nav button{white-space:nowrap}#cloudStatus{white-space:normal}}
 nav button{border:1px solid transparent;background:transparent;color:var(--muted);padding:8px 12px;border-radius:999px;font-weight:600}
 nav button[aria-selected="true"]{background:#fff0e8;color:var(--orange-d);border-color:#ffd9c7}
 body.dark nav button[aria-selected="true"]{background:#3a2417;color:#ffb38f;border-color:#5a3822}
@@ -394,7 +394,7 @@ const dbRow=r=>{const d=new Date(r.date);return{id:String(r.id),external_id:r.ex
  elapsed_time_sec:r.totalSec||r.sec,elevation_m:r.gain||0,calories:0,rpe:r.rpe||7,notes:r.notes||"",
  splits:(r.splits||[]).map(s=>({distKm:1,paceSec:s.pace,elevM:0,hr:s.hr||null})),
  best400:r.best?.[400]||null,best1k:r.best?.[1000]||null,pace_stream:[],
- route_points:(r.route||[]).map(p=>({lat:p[0],lon:p[1]})),manual_laps:[]};};
+ route_points:(r.route||[]).map(p=>({lat:p[0],lon:p[1]}))};};
 const fromDb=row=>{const km=Number(row.distance_km)||0,sec=row.moving_time_sec||0;
  const splits=(row.splits||[]).map((s,i)=>({km:i+1,sec:s.paceSec||s.sec||0,pace:s.paceSec||s.pace||0}));
  const thr=parsePace(settings.threshold),pace=km?sec/km:0;
@@ -419,7 +419,13 @@ async function cloudLoad(){if(!sb||!cloudUser)return;cloudLoading=true;setCloud(
  }catch(e){setCloud("erro ao carregar: "+e.message,false);}cloudLoading=false;}
 async function cloudSave(){if(!sb||!cloudUser||cloudLoading)return;setCloud("salvando na nuvem…");
  try{const real=runs.filter(r=>!r.demo);
-  if(real.length){const{error}=await sb.from("runs").upsert(real.map(dbRow),{onConflict:"id"});if(error)throw error;}
+  if(real.length){let rows=real.map(dbRow);
+   for(let tent=0;tent<8;tent++){const{error}=await sb.from("runs").upsert(rows,{onConflict:"id"});
+    if(!error)break;
+    const m=String(error.message).match(/'([a-z_]+)' column/);
+    if(!m)throw error;
+    rows=rows.map(r=>{const c={...r};delete c[m[1]];return c;});
+    if(tent===7)throw error;}}
   const week={...(appStateRow?.week_log||{}),_v2Settings:settings,_museNotes:settings.museNotes||''};
   const{error:e2}=await sb.from("app_state").upsert({id:"lucas_main",
    schedule:appStateRow?.schedule||[],week_log:week,updated_at:new Date().toISOString()});
