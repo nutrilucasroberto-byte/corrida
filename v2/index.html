@@ -4776,7 +4776,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   function buildSmoothedStream(cumPts) {
     if (cumPts.length < 2) return [];
     const totalM = cumPts[cumPts.length - 1].distM;
-    const stepM = Math.max(25, Math.round(totalM / 110));
+    const stepM = Math.max(10, Math.round(totalM / 1200));
     const halfWin = 50, stream = [];
     for (let d = 0; d <= totalM; d += stepM) {
       const wStart = Math.max(0, d - halfWin), wEnd = Math.min(totalM, d + halfWin);
@@ -4786,6 +4786,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       if (dt > 0 && dd > 0) {
         stream.push({
           distKm: Number((d / 1000).toFixed(3)),
+          timeSec: Number(interpolateAtDist(cumPts, d).timeSec.toFixed(1)),
           paceSec: Math.min(720, Math.max(150, Math.round(dt / (dd / 1000)))),
           eleM: Math.round(pEnd.eleM),
           gradePct: Number(((dEle / dd) * 100).toFixed(1))
@@ -5776,6 +5777,23 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   function compute100mSegments(run) {
     const stream = run.paceStream || [];
     if (stream.length < 2) return [];
+    if (stream.some(s => s.timeSec !== undefined)) {
+      const pts = [{ distKm: 0, timeSec: 0 }, ...stream.filter(s => s.timeSec !== undefined)];
+      const timeAt = km => {
+        for (let i = 1; i < pts.length; i++) if (pts[i].distKm >= km) {
+          const a = pts[i - 1], b = pts[i], span = b.distKm - a.distKm;
+          return a.timeSec + (span > 0 ? (km - a.distKm) / span : 0) * (b.timeSec - a.timeSec);
+        }
+        return pts[pts.length - 1].timeSec;
+      };
+      const totalKm = pts[pts.length - 1].distKm, segs = [];
+      for (let start = 0; start < totalKm - 0.03; start += 0.1) {
+        const end = Math.min(start + 0.1, totalKm), dur = timeAt(end) - timeAt(start);
+        segs.push({ startKm: Number(start.toFixed(1)), endKm: Number(end.toFixed(1)),
+          distM: Math.round((end - start) * 1000), paceSec: Math.round(dur / (end - start)), timeSec: dur });
+      }
+      return segs;
+    }
     const bins = new Map();
     for (let i = 0; i < stream.length; i++) {
       const cur = stream[i];
@@ -5847,11 +5865,15 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     const stream = run.paceStream || [];
     if (stream.length < 2) return null;
     // pontos cumulativos (distKm, timeSec) a partir dos trechos do paceStream
+    const exact = stream.some(s => s.timeSec !== undefined);
     const pts = [{ distKm: 0, timeSec: 0 }];
     let prevDist = 0, t = 0;
     for (const cur of stream) {
       const dKm = cur.distKm - prevDist;
-      if (dKm > 0) { t += dKm * cur.paceSec; pts.push({ distKm: cur.distKm, timeSec: t }); prevDist = cur.distKm; }
+      if (dKm > 0) {
+        t = exact && cur.timeSec !== undefined ? cur.timeSec : t + dKm * cur.paceSec;
+        pts.push({ distKm: cur.distKm, timeSec: t }); prevDist = cur.distKm;
+      }
     }
     const totalDist = pts[pts.length - 1].distKm, totalTime = pts[pts.length - 1].timeSec;
     const interp = (val, from, to) => {
@@ -5888,6 +5910,8 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         startKm, endKm: totalDist, distM,
         paceSec: distM > 20 ? Math.round(dur / (distM / 1000)) : null, complete: true });
     }
+    blocks.exactGpxTime = exact;
+    blocks.reconstructedTimeSec = totalTime;
     return blocks;
   }
   function renderFartlekBox(run) {
@@ -5911,6 +5935,9 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       ${avg(fortes) ? `Pace médio dos fortes: <b>${formatPace(avg(fortes))}/km</b>.` : ''}
       ${avg(descansos) ? `Descansos: <b>${formatPace(avg(descansos))}/km</b>.` : ''}
       ${drop !== null ? `Último forte vs. primeiro: <b>${drop > 0 ? '+' : ''}${drop} s/km</b>${drop <= 5 ? ' (segurou o ritmo)' : ''}.` : ''}</p>
+      <p style="margin:4px 0; color:var(--text-muted); font-size:0.85rem;">Conferência com o GPX: ${blocks.exactGpxTime
+        ? `blocos cortados pelos <b>tempos exatos</b> do arquivo; tempo reconstruído ${formatDuration(Math.round(blocks.reconstructedTimeSec))} vs. tempo em movimento ${formatDuration(run.movingTimeSec)} (diferença de ${Math.abs(Math.round(blocks.reconstructedTimeSec - run.movingTimeSec))} s).`
+        : 'esta corrida foi importada antes da correção e só guarda o ritmo suavizado — os cortes podem desviar alguns segundos nas transições. Reimporte o GPX para usar os tempos exatos.'}</p>
       <div style="overflow-x:auto;"><table class="clean-table">
         <thead><tr><th>Bloco</th><th>Tempo</th><th>Trecho</th><th>Distância</th><th>Pace do bloco</th></tr></thead>
         <tbody>${blocks.map(b => `<tr${b.kind === 'forte' ? ' style="background:#fff7f2;"' : ''}>
