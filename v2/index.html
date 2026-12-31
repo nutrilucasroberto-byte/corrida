@@ -1195,6 +1195,8 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn btn-primary" onclick="saveProfileTest(false)">Salvar teste e recalcular zonas</button>
           <button class="btn" onclick="saveProfileTest(true)">Usar corrida selecionada como teste</button>
+          <button class="btn hidden" id="undoTestBtn" onclick="undoProfileTest()">↩ Desfazer teste e voltar às zonas originais</button>
+          <button class="btn hidden" id="redoTestBtn" onclick="redoProfileTest()">↪ Restaurar teste desfeito</button>
         </div>
         <div id="testResult" style="margin-top:14px;"></div>
       </div>
@@ -6389,8 +6391,18 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       sec = parseMmSs(document.getElementById('testTime').value); fonte = 'Teste manual';
       if (!dist || !sec) return alert('Informe distância e tempo no formato mm:ss.'); }
     const paceTeste = sec / dist, refPaceSec = Math.round(paceTeste * 1.06);
-    weekLog = { ...weekLog, _profileTest: { distKm: dist, timeSec: sec, paceTeste: Math.round(paceTeste),
+    weekLog = { ...weekLog, _profileTestUndo: null, _profileTest: { distKm: dist, timeSec: sec, paceTeste: Math.round(paceTeste),
       refPaceSec, fonte, date: toLocalIsoDate(new Date()) } };
+    renderAll(); await saveAllState([]);
+  }
+  async function undoProfileTest() {
+    if (!weekLog || !weekLog._profileTest) return;
+    weekLog = { ...weekLog, _profileTestUndo: weekLog._profileTest, _profileTest: null };
+    renderAll(); await saveAllState([]);
+  }
+  async function redoProfileTest() {
+    if (!weekLog || !weekLog._profileTestUndo) return;
+    weekLog = { ...weekLog, _profileTest: weekLog._profileTestUndo, _profileTestUndo: null };
     renderAll(); await saveAllState([]);
   }
   async function saveLongMode() {
@@ -6420,7 +6432,12 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       ? `<p><b>Teste vigente:</b> ${escapeHtml(t.fonte)} · ${t.distKm} km a ${formatPace(t.paceTeste)}/km → referência (ajuste 6%): <b>${formatPace(t.refPaceSec)}/km</b>. As zonas de todo o site já usam esse teste.</p>`
         + '<table class="clean-table"><tr><th>Zona</th><th>Faixa</th><th>Uso</th></tr>'
         + getPaceZonesDefinition().map((z, i) => `<tr><td>${z.name}</td><td>${z.rangeLabel}</td><td>${['Recuperação, regenerativo', 'Base aeróbica, longão fácil', 'Ritmo controlado, bloco final', 'Limiar, tiros longos', 'VO₂máx, tiros curtos'][i]}</td></tr>`).join('') + '</table>'
-      : '<p style="color:var(--text-muted)">Nenhum teste salvo ainda — as zonas atuais vêm da previsão de 5 km. Faça o teste de 3 km quando estiver 100% e salve aqui.</p>';
+      : '<p style="color:var(--text-muted)">Sem teste vigente — as zonas são as <b>originais do site</b>, calculadas da previsão de 5 km (VDOT), como antes. Salve um teste acima se quiser trocar para as zonas percentuais.</p>'
+        + '<table class="clean-table"><tr><th>Zona</th><th>Faixa</th><th>Uso</th></tr>'
+        + getPaceZonesDefinition().map((z, i) => `<tr><td>${z.name}</td><td>${z.rangeLabel}</td><td>${['Recuperação, regenerativo', 'Base aeróbica, longão fácil', 'Ritmo controlado, bloco final', 'Limiar, tiros longos', 'VO₂máx, tiros curtos'][i]}</td></tr>`).join('') + '</table>';
+    const undoBtn = document.getElementById('undoTestBtn'), redoBtn = document.getElementById('redoTestBtn');
+    if (undoBtn) undoBtn.classList.toggle('hidden', !t);
+    if (redoBtn) redoBtn.classList.toggle('hidden', !(!t && weekLog && weekLog._profileTestUndo));
     const lm = document.getElementById('longMode'), lk = document.getElementById('longKm');
     if (lm && document.activeElement !== lm) lm.value = (weekLog && weekLog._longMode) || 'split';
     if (lk && document.activeElement !== lk) lk.value = (weekLog && weekLog._longKm) || 10;
