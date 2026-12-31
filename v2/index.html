@@ -1496,6 +1496,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
 
           <div class="panel-box" id="detailZonesBox"></div>
           <div class="panel-box" id="detailIntervalsBox"></div>
+          <div class="panel-box hidden" id="detail100mBox"></div>
           <div class="panel-box hidden" id="detailManualLapsBox"></div>
           <div class="sub-grid-2">
             <div class="panel-box" style="margin-bottom:0;">
@@ -1803,9 +1804,9 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       shortDay: 'Sexta-feira',
       window: 'Após as 19h',
       scenario: 'Potência Aeróbica & Tolerância ao Lactato',
-      category: 'HIIT / Intervalado',
-      relatedCategories: ['HIIT / Intervalado', 'HIIT'],
-      title: 'HIIT / Intervalado (5 km)',
+      category: 'HIIT (Intervalado)',
+      relatedCategories: ['HIIT (Intervalado)', 'HIIT / Intervalado', 'HIIT'],
+      title: 'HIIT (Intervalado) (5 km)',
       volumeTarget: '5,0 km totais',
       paceTarget: 'Tiros 4:45–5:05 /km · Recup. 6:10 /km',
       paceMinStr: '4:45',
@@ -1872,10 +1873,11 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     { slotIdx: 3, dayOfWeek: 0, shortDay: 'Domingo', window: 'Antes das 10h' }
   ];
 
-  const DEFAULT_CATEGORIES = ['Contínuo Negativo', 'HIIT / Intervalado', 'Rodagem Regenerativa', 'Rodagem Estável', 'Progressivo'];
+  const DEFAULT_CATEGORIES = ['Contínuo Negativo', 'HIIT (Intervalado)', 'Fartlek (Intervalado)', 'Rodagem Regenerativa', 'Rodagem Estável', 'Progressivo'];
   const CATEGORY_BADGES = {
     'Contínuo Negativo': 'badge-cont',
-    'HIIT / Intervalado': 'badge-hiit',
+    'HIIT (Intervalado)': 'badge-hiit',
+    'Fartlek (Intervalado)': 'badge-hiit',
     'Rodagem Regenerativa': 'badge-rod',
     'Rodagem Estável': 'badge-est',
     'Progressivo': 'badge-prog'
@@ -1902,11 +1904,11 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       ],
       contextNote: 'Utilize a caminhada prévia de 1,6 km como aquecimento articular.'
     },
-    'HIIT / Intervalado': {
+    'HIIT (Intervalado)': {
       id: 'preset-hiit',
-      category: 'HIIT / Intervalado',
-      relatedCategories: ['HIIT / Intervalado', 'HIIT'],
-      title: 'HIIT / Intervalado (5 km)',
+      category: 'HIIT (Intervalado)',
+      relatedCategories: ['HIIT (Intervalado)', 'HIIT / Intervalado', 'HIIT'],
+      title: 'HIIT (Intervalado) (5 km)',
       window: 'Após as 19h',
       scenario: 'Potência Aeróbica & Tolerância ao Lactato',
       volumeTarget: '5,0 km totais',
@@ -1921,6 +1923,26 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         { phase: 'Km 5', text: 'Desaquecimento controlado entre 6:05 e 6:20/km.' }
       ],
       contextNote: 'Dose os primeiros 3 km para garantir energia nos tiros finais.'
+    },
+    'Fartlek (Intervalado)': {
+      id: 'preset-fartlek',
+      category: 'Fartlek (Intervalado)',
+      relatedCategories: ['Fartlek (Intervalado)', 'Fartlek'],
+      title: 'Fartlek (Intervalado) (5 km)',
+      window: 'Após as 19h',
+      scenario: 'Mudanças de ritmo livres após base de 1 km',
+      volumeTarget: '5,0 km totais',
+      paceTarget: '1º km base · depois alternar forte/leve',
+      paceMinStr: '4:45',
+      paceMaxStr: '6:10',
+      rpeTarget: 'PSE 8',
+      objective: 'Treinar mudanças de ritmo: 1 km em velocidade base e o restante alternando trechos fortes e leves sem parar.',
+      howToSteps: [
+        { phase: 'Km 1', text: 'Base controlada na velocidade escolhida — é a referência da análise a cada 100 m.' },
+        { phase: 'Km 2–4', text: 'Mudanças livres: acelere forte por 100–400 m e volte ao ritmo leve sem parar, variando os trechos.' },
+        { phase: 'Km 5', text: 'Desaquecimento leve e contínuo.' }
+      ],
+      contextNote: 'A análise a cada 100 m no detalhe mostra cada mudança de ritmo.'
     },
     'Rodagem Regenerativa': {
       id: 'preset-rod',
@@ -2015,11 +2037,13 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   function getBadgeClass(cat) { return CATEGORY_BADGES[cat] || 'badge-cont'; }
   function normalizeCategoryName(raw) {
     if (!raw) return 'Contínuo Negativo';
-    if (raw === 'HIIT') return 'HIIT / Intervalado';
+    if (/fartlek/i.test(raw)) return 'Fartlek (Intervalado)';
+    if (raw === 'HIIT' || raw === 'HIIT / Intervalado') return 'HIIT (Intervalado)';
     if (raw === 'Rodagem Leve' || raw === 'Rodagem Leve / Regenerativo') return 'Rodagem Regenerativa';
     if (raw === 'Contínuo') return 'Contínuo Negativo';
     return raw;
   }
+  function isIntervalCategory(cat) { return /HIIT|Fartlek/i.test(cat || ''); }
   function fmtComma(val) { return String(val).replace('.', ','); }
 
   function formatDateStravaPtBR(dateStr, timeStr) {
@@ -2113,7 +2137,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     const rpe = run.rpe || 7;
     const efficiencyIndex = Math.round(avgPaceSec * rpe);
 
-    if (run.type === 'HIIT / Intervalado') {
+    if (isIntervalCategory(run.type)) {
       let repPaces = [];
       let restPaces = [];
       if (Array.isArray(run.manualLaps) && run.manualLaps.length >= 2) {
@@ -2643,10 +2667,11 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   // SINCRONIZAÇÃO AUTOMÁTICA COM INTERVALS.ICU (COM FUSO CORRIGIDO)
   // ============================================================
   function classifyWorkoutCategory(distKm, avgPaceSec, best400PaceSec, titleLower) {
-    if (/hiit|tiro|interval|fartlek/.test(titleLower)) return 'HIIT / Intervalado';
+    if (/fartlek/.test(titleLower)) return 'Fartlek (Intervalado)';
+    if (/hiit|tiro|interval/.test(titleLower)) return 'HIIT (Intervalado)';
     if (/regenerat|leve|solto|z2/.test(titleLower)) return 'Rodagem Regenerativa';
     if (/est[aá]vel|long[aã]o|5k|5 km/.test(titleLower)) return 'Rodagem Estável';
-    if (best400PaceSec && (avgPaceSec - best400PaceSec) >= 48) return 'HIIT / Intervalado';
+    if (best400PaceSec && (avgPaceSec - best400PaceSec) >= 48) return 'HIIT (Intervalado)';
     if (avgPaceSec >= 388) return 'Rodagem Regenerativa';
     if (distKm >= 3.8 && avgPaceSec >= 362 && avgPaceSec <= 387) return 'Rodagem Estável';
     return 'Contínuo Negativo';
@@ -3001,7 +3026,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     let hasHiitData = false;
 
     runs.forEach(r => {
-      const isHiit = r.type === 'HIIT / Intervalado';
+      const isHiit = isIntervalCategory(r.type);
 
       if (!isHiit && r.distanceKm >= 3.0) {
         const fat = computeClosingFatigue(r);
@@ -3037,7 +3062,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     // Fallback se houver contínuo >= 3 km mas com queda >= 2%
     if (realisticVdot <= 0) {
       runs.forEach(r => {
-        if (r.type !== 'HIIT / Intervalado' && r.distanceKm >= 3.0) {
+        if (!isIntervalCategory(r.type) && r.distanceKm >= 3.0) {
           const vFallback = calcRawVdotFromEffort(r.distanceKm * 1000, r.movingTimeSec, 1.0);
           if (vFallback > realisticVdot) {
             realisticVdot = vFallback;
@@ -3069,7 +3094,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     const hiitPred5kSec = predictSecondsForMetersAndVdot(5000, hiitMaxVdot);
     const hiitPred5kPace = hiitPred5kSec / 5;
 
-    const continuousRuns = runs.filter(r => r.type !== 'HIIT / Intervalado');
+    const continuousRuns = runs.filter(r => !isIntervalCategory(r.type));
     const maxContDist = continuousRuns.reduce((m, r) => Math.max(m, r.distanceKm), 0);
     const latestContRun = continuousRuns[0] || null;
     const latestContFatigue = latestContRun ? computeClosingFatigue(latestContRun) : null;
@@ -3235,7 +3260,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     runs.forEach(r => {
       const mins = r.movingTimeSec / 60;
       const rpe = r.rpe || 6;
-      const intensityBonus = r.type === 'HIIT / Intervalado' ? 1.18 : (r.type === 'Contínuo Negativo' ? 1.08 : 1.0);
+      const intensityBonus = isIntervalCategory(r.type) ? 1.18 : (r.type === 'Contínuo Negativo' ? 1.08 : 1.0);
       const tss = Math.round(mins * rpe * 0.42 * intensityBonus);
       loadByDate.set(r.date, (loadByDate.get(r.date) || 0) + tss);
     });
@@ -3342,7 +3367,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       const safeVol = floor;
       lockedVolumeStr = `${fmtComma(safeVol.toFixed(1))} km (Piso Seguro)`;
 
-      if (workout.category === 'HIIT / Intervalado') {
+      if (isIntervalCategory(workout.category)) {
         const openHiit = baseOpenSec + 4;
         const closeHiit = baseCloseSec + 5;
         adjustedPaceStr = `Aquec. 6:15–6:25/km · Tiros ${formatPace(openHiit)}–${formatPace(closeHiit)}/km`;
@@ -3392,7 +3417,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         ? `${fmtComma(targetVol.toFixed(1))} km (Teto segurado por ACWR/48h)`
         : `${fmtComma(targetVol.toFixed(1))} km (Teto Máximo Liberado)`;
 
-      if (workout.category === 'HIIT / Intervalado') {
+      if (isIntervalCategory(workout.category)) {
         adjustedPaceStr = `Tiros no limite rápido: ${formatPace(baseOpenSec)}–${formatPace(baseOpenSec + 8)} /km`;
         safetyRule = holdVolumeProgression
           ? 'Pernas frescas, mas ACWR > 1,5 ou treino nas últimas 48h: mantenha os tiros rápidos sem aumentar o volume total.'
@@ -3496,7 +3521,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       return {
         zoneKey: 'fresh', shortTitle: 'HIIT ou Teste de 5 km', badgeText: 'Pernas Descansadas', badgeClass: 'badge-rod',
         summary: 'Sua Forma (TSB positiva) mostra que você absorveu os treinos anteriores e está recuperado para sessões intensas.',
-        workoutRx: 'HIIT / Intervalado (5,0 km com tiros de 4:45–5:05/km) ou desafio contínuo rumo aos 5,0 km.',
+        workoutRx: 'HIIT (Intervalado) (5,0 km com tiros de 4:45–5:05/km) ou desafio contínuo rumo aos 5,0 km.',
         avoidRx: 'Não pular o aquecimento de 1 km antes de acelerar.'
       };
     }
@@ -3766,7 +3791,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   function computeRunTss(r) {
     const mins = (r.movingTimeSec || 0) / 60;
     const rpe = r.rpe || 6;
-    const intensityBonus = r.type === 'HIIT / Intervalado' ? 1.18 : (r.type === 'Contínuo Negativo' ? 1.08 : (r.type === 'Progressivo' ? 1.05 : 1.0));
+    const intensityBonus = isIntervalCategory(r.type) ? 1.18 : (r.type === 'Contínuo Negativo' ? 1.08 : (r.type === 'Progressivo' ? 1.05 : 1.0));
     return Math.round(mins * rpe * 0.42 * intensityBonus);
   }
 
@@ -3782,13 +3807,13 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     const openSec = parseTimeStr(w.paceMinStr) || 365;
     const closeSec = parseTimeStr(w.paceMaxStr) || openSec;
     let avgPaceSec = (openSec + closeSec) / 2;
-    if (w.category === 'HIIT / Intervalado' && avgPaceSec < 320) {
+    if (isIntervalCategory(w.category) && avgPaceSec < 320) {
       avgPaceSec = 350;
     }
     const mins = (avgKm * avgPaceSec) / 60;
     const rpeNums = (String(w.rpeTarget || '').match(/\d+[.,]?\d*/g) || []).map(n => parseFloat(n.replace(',', '.')));
     const rpe = rpeNums.length ? (rpeNums.reduce((a, b) => a + b, 0) / rpeNums.length) : 6.5;
-    const intensityBonus = w.category === 'HIIT / Intervalado' ? 1.18 : (w.category === 'Contínuo Negativo' ? 1.08 : (w.category === 'Progressivo' ? 1.05 : 1.0));
+    const intensityBonus = isIntervalCategory(w.category) ? 1.18 : (w.category === 'Contínuo Negativo' ? 1.08 : (w.category === 'Progressivo' ? 1.05 : 1.0));
     return Math.max(8, Math.round(mins * rpe * 0.42 * intensityBonus));
   }
 
@@ -3845,7 +3870,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     let totalWeekTss = 0;
     const tssByDow = new Map();
     const intenseByDow = new Map();
-    const highIntensityCats = new Set(['HIIT / Intervalado', 'Contínuo Negativo', 'Progressivo']);
+    const highIntensityCats = new Set(['HIIT (Intervalado)', 'Fartlek (Intervalado)', 'Contínuo Negativo', 'Progressivo']);
 
     activeSlots.forEach(slot => {
       const w = slot.assignedWorkout;
@@ -4413,7 +4438,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         { name: 'Km 3 · Fechamento Z2', distLabel: '1,0 km', paceLabel: '6:35 /km', durationSec: 395 }
       ];
     }
-    if (workout.category === 'HIIT / Intervalado') {
+    if (isIntervalCategory(workout.category)) {
       return [
         { name: 'Aquecimento Progressivo', distLabel: '1,0 km', paceLabel: '6:10 /km', durationSec: 370 },
         { name: 'Tiro 1 (Forte)', distLabel: '600 m', paceLabel: '4:55 /km', durationSec: 177 },
@@ -4546,7 +4571,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
   }
 
   function getMobilityRoutineForWorkout(category) {
-    if (category === 'HIIT / Intervalado') {
+    if (isIntervalCategory(category)) {
       return {
         title: 'Mobilidade Pré-HIIT (5 min)',
         items: [
@@ -5392,7 +5417,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     const daysLeft = Math.max(0, Math.ceil((deadlineDt - now) / (1000 * 60 * 60 * 24)));
     const weeksLeft = (daysLeft / 7).toFixed(1);
 
-    const continuousRuns = runs.filter(r => r.type !== 'HIIT / Intervalado');
+    const continuousRuns = runs.filter(r => !isIntervalCategory(r.type));
     const bestContDist = continuousRuns.reduce((m, r) => Math.max(m, r.distanceKm), 0);
     const pctGoal = Math.min(100, Math.round((bestContDist / (coachGoal.targetDistKm || 5)) * 100));
     const remainingKm = Math.max(0, coachGoal.targetDistKm - bestContDist);
@@ -5564,7 +5589,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     if (activeCategoryFilter === 'ALL') { container.classList.add('hidden'); container.innerHTML = ''; return; }
     container.classList.remove('hidden');
     let legendHtml = `<span style="font-size:0.78rem; color:var(--text-muted);">● Ritmo Médio Válido</span>`;
-    if (activeCategoryFilter === 'HIIT / Intervalado') {
+    if (isIntervalCategory(activeCategoryFilter)) {
       legendHtml = `<span style="font-size:0.78rem; color:#fc4c02; font-weight:700;">● Pace Médio dos Tiros</span> &nbsp; <span style="font-size:0.78rem; color:#1a96d4; font-weight:700;">● Pace das Recuperações</span>`;
     } else if (activeCategoryFilter === 'Longão') {
       legendHtml = `<span style="font-size:0.78rem; color:#1a96d4; font-weight:700;">● Pace Médio</span> &nbsp; <span style="font-size:0.78rem; color:#d97706; font-weight:700;">● Pace Final (Km 8–9)</span>`;
@@ -5595,7 +5620,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       const [, mo, d] = r.date.split('-');
       let s1 = m.primaryPaceSec;
       let s2 = null;
-      if (categoryName === 'HIIT / Intervalado') {
+      if (isIntervalCategory(categoryName)) {
         s1 = m.repAvgPaceSec;
         s2 = m.restAvgPaceSec;
       } else if (categoryName === 'Longão') {
@@ -5642,7 +5667,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     // Secondary series (if present)
     const validS2 = points.filter(p => p.s2 !== null);
     if (validS2.length >= 2) {
-      const col2 = categoryName === 'HIIT / Intervalado' ? '#1a96d4' : (categoryName === 'Longão' ? '#d97706' : '#15803d');
+      const col2 = isIntervalCategory(categoryName) ? '#1a96d4' : (categoryName === 'Longão' ? '#d97706' : '#15803d');
       ctx.save();
       if (categoryName === 'Longão') ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -5665,7 +5690,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     }
 
     // Primary series
-    const col1 = categoryName === 'HIIT / Intervalado' ? '#fc4c02' : '#1a96d4';
+    const col1 = isIntervalCategory(categoryName) ? '#fc4c02' : '#1a96d4';
     ctx.beginPath();
     points.forEach((pt, idx) => { const x = xOf(idx), y = yPace(pt.s1); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
     ctx.strokeStyle = col1; ctx.lineWidth = 2.6; ctx.stroke();
@@ -5746,6 +5771,65 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
     }).join('');
   }
 
+
+  function compute100mSegments(run) {
+    const stream = run.paceStream || [];
+    if (stream.length < 2) return [];
+    const bins = new Map();
+    for (let i = 0; i < stream.length; i++) {
+      const cur = stream[i];
+      const prevDist = i > 0 ? stream[i - 1].distKm : 0;
+      let segStart = prevDist, segEnd = cur.distKm;
+      if (segEnd <= segStart) continue;
+      while (segStart < segEnd - 1e-9) {
+        const bin = Math.floor(segStart * 10 + 1e-9);
+        const binEnd = Math.min(segEnd, (bin + 1) / 10);
+        const dKm = binEnd - segStart;
+        const b = bins.get(bin) || { distKm: 0, timeSec: 0 };
+        b.distKm += dKm; b.timeSec += dKm * cur.paceSec;
+        bins.set(bin, b);
+        segStart = binEnd;
+      }
+    }
+    return [...bins.entries()].sort((a, b) => a[0] - b[0])
+      .filter(([, b]) => b.distKm > 0.03)
+      .map(([bin, b]) => ({ startKm: bin / 10, endKm: (bin + 1) / 10,
+        distM: Math.round(b.distKm * 1000), paceSec: Math.round(b.timeSec / b.distKm),
+        timeSec: b.timeSec }));
+  }
+  function render100mBox(run) {
+    const box = document.getElementById('detail100mBox'); if (!box) return;
+    if (!isIntervalCategory(run.type)) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const segs = compute100mSegments(run);
+    if (!segs.length) { box.classList.remove('hidden');
+      box.innerHTML = '<h3>Análise a cada 100 m</h3><p style="color:var(--text-muted)">Esta corrida não tem dados de ritmo por trecho (GPX/Intervals) para montar a análise de 100 m.</p>'; return; }
+    const base = segs.filter(s => s.startKm < 1);
+    const basePace = base.length ? Math.round(base.reduce((a, s) => a + s.timeSec, 0) / base.reduce((a, s) => a + s.distM / 1000, 0)) : null;
+    const resto = segs.filter(s => s.startKm >= 1);
+    const fastest = resto.length ? resto.reduce((a, s) => s.paceSec < a.paceSec ? s : a) : null;
+    const slowest = resto.length ? resto.reduce((a, s) => s.paceSec > a.paceSec ? s : a) : null;
+    let mudancas = 0;
+    for (let i = 1; i < segs.length; i++) if (Math.abs(segs[i].paceSec - segs[i - 1].paceSec) >= 15) mudancas++;
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <h3><span>Análise a cada 100 m · ${escapeHtml(run.type)}</span>
+      <span class="badge badge-hiit">${mudancas} mudança(s) de ritmo ≥15 s/km</span></h3>
+      <p style="margin:8px 0;">${basePace ? `<b>1º km (base): ${formatPace(basePace)}/km.</b>` : ''}
+      ${fastest ? `100 m mais rápidos após a base: <b>${formatPace(fastest.paceSec)}/km</b> (${fmtComma(fastest.startKm.toFixed(1))}–${fmtComma(fastest.endKm.toFixed(1))} km).` : ''}
+      ${slowest ? `Mais lentos: <b>${formatPace(slowest.paceSec)}/km</b> (${fmtComma(slowest.startKm.toFixed(1))}–${fmtComma(slowest.endKm.toFixed(1))} km).` : ''}</p>
+      <div style="overflow-x:auto; max-height:420px; overflow-y:auto;"><table class="clean-table">
+        <thead><tr><th>Trecho</th><th>Pace no trecho</th><th>Tempo</th><th>Variação vs. anterior</th><th>Zona</th></tr></thead>
+        <tbody>${segs.map((s, i) => {
+          const delta = i ? s.paceSec - segs[i - 1].paceSec : 0;
+          const cor = !i ? 'var(--text-muted)' : delta <= -15 ? 'var(--strava-green)' : delta >= 15 ? 'var(--strava-amber)' : 'var(--text-muted)';
+          return `<tr${s.startKm < 1 ? ' style="background:#fff7f2;"' : ''}>
+            <td><strong>${fmtComma(s.startKm.toFixed(1))}–${fmtComma(s.endKm.toFixed(1))} km</strong>${s.startKm < 1 ? ' <span class="badge badge-muted">base</span>' : ''}</td>
+            <td><strong>${formatPace(s.paceSec)} /km</strong></td><td>${s.timeSec.toFixed(1).replace('.', ',')} s</td>
+            <td style="color:${cor}; font-weight:600;">${i ? (delta > 0 ? '+' : '') + delta + ' s/km' : '—'}</td>
+            <td>${classifyPaceToZoneId(s.paceSec)}</td></tr>`; }).join('')}
+        </tbody></table></div>`;
+  }
+
   function renderActivityDetail() {
     const run = runs.find(r => r.id === selectedRunId) || runs[0];
     if (!run) return;
@@ -5820,7 +5904,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       }
     }
     const intervalsBox = document.getElementById('detailIntervalsBox');
-    if (hiitData && (run.type === 'HIIT / Intervalado' || hiitData.reps.length >= 2)) {
+    if (hiitData && (isIntervalCategory(run.type) || hiitData.reps.length >= 2)) {
       intervalsBox.classList.remove('hidden');
       intervalsBox.innerHTML = `
         <h3><span>Detecção Automática de Tiros / Intervalos</span><span class="badge ${hiitData.dropPct <= 3 ? 'badge-rod' : 'badge-warn'}">Queda 1º→Último tiro: ${hiitData.dropPct > 0 ? '+' : ''}${fmtComma(hiitData.dropPct)}%</span></h3>
@@ -5829,6 +5913,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         </tbody></table></div>
       `;
     } else intervalsBox.classList.add('hidden');
+    render100mBox(run);
 
     const b400 = run.best400, b1k = run.best1k;
     document.getElementById('detailBestEfforts').innerHTML = `
