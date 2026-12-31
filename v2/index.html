@@ -1496,6 +1496,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
 
           <div class="panel-box" id="detailZonesBox"></div>
           <div class="panel-box" id="detailIntervalsBox"></div>
+          <div class="panel-box hidden" id="detailFartlekBox"></div>
           <div class="panel-box hidden" id="detail100mBox"></div>
           <div class="panel-box hidden" id="detailManualLapsBox"></div>
           <div class="sub-grid-2">
@@ -1936,13 +1937,13 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       paceMinStr: '4:45',
       paceMaxStr: '6:10',
       rpeTarget: 'PSE 8',
-      objective: 'Treinar mudanças de ritmo: 1 km em velocidade base e o restante alternando trechos fortes e leves sem parar.',
+      objective: 'Protocolo por tempo: km 1 aquecimento; 1:30 forte / 1:30 descanso x2; 2:00 forte / 2:00 descanso; 2:00 forte; resto desaquecimento.',
       howToSteps: [
-        { phase: 'Km 1', text: 'Base controlada na velocidade escolhida — é a referência da análise a cada 100 m.' },
-        { phase: 'Km 2–4', text: 'Mudanças livres: acelere forte por 100–400 m e volte ao ritmo leve sem parar, variando os trechos.' },
-        { phase: 'Km 5', text: 'Desaquecimento leve e contínuo.' }
+        { phase: 'Km 1', text: 'Aquecimento para o treino, ritmo controlado.' },
+        { phase: 'Blocos', text: '1:30 forte x 1:30 descanso, repetir; 2:00 forte x 2:00 descanso; 2:00 forte.' },
+        { phase: 'Final', text: 'Desaquecimento leve até completar os 5 km.' }
       ],
-      contextNote: 'A análise a cada 100 m no detalhe mostra cada mudança de ritmo.'
+      contextNote: 'O detalhe da corrida quebra o treino nesses blocos por tempo, além da análise a cada 100 m.'
     },
     'Rodagem Regenerativa': {
       id: 'preset-rod',
@@ -5830,6 +5831,97 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         </tbody></table></div>`;
   }
 
+
+  // Protocolo de fartlek do Lucas (5 km): km 1 aquecimento; depois blocos por tempo
+  // 1:30 forte / 1:30 descanso x2, 2:00 forte / 2:00 descanso, 2:00 forte; resto desaquecimento.
+  const FARTLEK_PROTOCOL = [
+    { label: 'Forte 1', kind: 'forte', durSec: 90 },
+    { label: 'Descanso 1', kind: 'descanso', durSec: 90 },
+    { label: 'Forte 2', kind: 'forte', durSec: 90 },
+    { label: 'Descanso 2', kind: 'descanso', durSec: 90 },
+    { label: 'Forte 3', kind: 'forte', durSec: 120 },
+    { label: 'Descanso 3', kind: 'descanso', durSec: 120 },
+    { label: 'Forte 4', kind: 'forte', durSec: 120 }
+  ];
+  function computeFartlekBlocks(run) {
+    const stream = run.paceStream || [];
+    if (stream.length < 2) return null;
+    // pontos cumulativos (distKm, timeSec) a partir dos trechos do paceStream
+    const pts = [{ distKm: 0, timeSec: 0 }];
+    let prevDist = 0, t = 0;
+    for (const cur of stream) {
+      const dKm = cur.distKm - prevDist;
+      if (dKm > 0) { t += dKm * cur.paceSec; pts.push({ distKm: cur.distKm, timeSec: t }); prevDist = cur.distKm; }
+    }
+    const totalDist = pts[pts.length - 1].distKm, totalTime = pts[pts.length - 1].timeSec;
+    const interp = (val, from, to) => {
+      if (val <= pts[0][from]) return pts[0][to];
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i][from] >= val) {
+          const a = pts[i - 1], b = pts[i], span = b[from] - a[from];
+          return a[to] + (span > 0 ? (val - a[from]) / span : 0) * (b[to] - a[to]);
+        }
+      }
+      return pts[pts.length - 1][to];
+    };
+    const distAtTime = sec => interp(Math.min(sec, totalTime), 'timeSec', 'distKm');
+    const timeAtDist = km => interp(Math.min(km, totalDist), 'distKm', 'timeSec');
+    const blocks = [];
+    const tWarm = timeAtDist(1);
+    blocks.push({ label: 'Km 1 · Aquecimento', kind: 'aquecimento', durSec: tWarm,
+      startKm: 0, endKm: Math.min(1, totalDist), distM: Math.round(Math.min(1, totalDist) * 1000),
+      paceSec: totalDist >= 1 ? Math.round(tWarm) : null, complete: totalDist >= 1 });
+    let cursor = tWarm;
+    for (const step of FARTLEK_PROTOCOL) {
+      const startKm = distAtTime(cursor), endKm = distAtTime(cursor + step.durSec);
+      const distM = Math.round((endKm - startKm) * 1000);
+      blocks.push({ label: step.label, kind: step.kind, durSec: step.durSec,
+        startKm, endKm, distM,
+        paceSec: distM > 20 ? Math.round(step.durSec / (distM / 1000)) : null,
+        complete: cursor + step.durSec <= totalTime + 1 });
+      cursor += step.durSec;
+    }
+    if (totalTime > cursor + 5) {
+      const startKm = distAtTime(cursor), distM = Math.round((totalDist - startKm) * 1000);
+      const dur = totalTime - cursor;
+      blocks.push({ label: 'Desaquecimento', kind: 'desaquecimento', durSec: dur,
+        startKm, endKm: totalDist, distM,
+        paceSec: distM > 20 ? Math.round(dur / (distM / 1000)) : null, complete: true });
+    }
+    return blocks;
+  }
+  function renderFartlekBox(run) {
+    const box = document.getElementById('detailFartlekBox'); if (!box) return;
+    if (!/fartlek/i.test(run.type || '')) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const blocks = computeFartlekBlocks(run);
+    box.classList.remove('hidden');
+    if (!blocks) {
+      box.innerHTML = '<h3>Protocolo Fartlek</h3><p style="color:var(--text-muted)">Esta corrida não tem dados de ritmo por trecho (GPX/Intervals) para montar os blocos por tempo.</p>';
+      return;
+    }
+    const fortes = blocks.filter(b => b.kind === 'forte' && b.paceSec);
+    const descansos = blocks.filter(b => b.kind === 'descanso' && b.paceSec);
+    const avg = arr => arr.length ? Math.round(arr.reduce((a, b) => a + b.paceSec * b.distM, 0) / arr.reduce((a, b) => a + b.distM, 0)) : null;
+    const drop = fortes.length >= 2 ? fortes[fortes.length - 1].paceSec - fortes[0].paceSec : null;
+    const badge = k => k === 'forte' ? 'badge-hiit' : (k === 'descanso' ? 'badge-rod' : 'badge-muted');
+    box.innerHTML = `
+      <h3><span>Protocolo Fartlek · blocos por tempo</span>
+      <span class="badge badge-hiit">1:30×2 · 2:00×2 forte</span></h3>
+      <p style="margin:8px 0;">Km 1 de aquecimento, depois <b>1:30 forte / 1:30 descanso ×2</b>, <b>2:00 forte / 2:00 descanso</b>, <b>2:00 forte</b> e desaquecimento até o fim.
+      ${avg(fortes) ? `Pace médio dos fortes: <b>${formatPace(avg(fortes))}/km</b>.` : ''}
+      ${avg(descansos) ? `Descansos: <b>${formatPace(avg(descansos))}/km</b>.` : ''}
+      ${drop !== null ? `Último forte vs. primeiro: <b>${drop > 0 ? '+' : ''}${drop} s/km</b>${drop <= 5 ? ' (segurou o ritmo)' : ''}.` : ''}</p>
+      <div style="overflow-x:auto;"><table class="clean-table">
+        <thead><tr><th>Bloco</th><th>Tempo</th><th>Trecho</th><th>Distância</th><th>Pace do bloco</th></tr></thead>
+        <tbody>${blocks.map(b => `<tr${b.kind === 'forte' ? ' style="background:#fff7f2;"' : ''}>
+          <td><span class="badge ${badge(b.kind)}">${b.label}</span>${b.complete ? '' : ' <span style="color:var(--text-muted); font-size:0.75rem;">incompleto</span>'}</td>
+          <td>${formatDuration(Math.round(b.durSec))}</td>
+          <td>${fmtComma(b.startKm.toFixed(2))}–${fmtComma(b.endKm.toFixed(2))} km</td>
+          <td>${b.distM} m</td>
+          <td><strong>${b.paceSec ? formatPace(b.paceSec) + ' /km' : '—'}</strong></td></tr>`).join('')}
+        </tbody></table></div>`;
+  }
+
   function renderActivityDetail() {
     const run = runs.find(r => r.id === selectedRunId) || runs[0];
     if (!run) return;
@@ -5913,6 +6005,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
         </tbody></table></div>
       `;
     } else intervalsBox.classList.add('hidden');
+    renderFartlekBox(run);
     render100mBox(run);
 
     const b400 = run.best400, b1k = run.best1k;
