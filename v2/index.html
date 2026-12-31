@@ -1184,7 +1184,7 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
           <li>Aqueça 10–15 min leve + 3–4 acelerações curtas.</li>
           <li>Corra <b>3 km no máximo sustentável</b> (forte do início ao fim, sem sprint final) em percurso plano.</li>
           <li>Anote o tempo total — ou escolha abaixo uma corrida já registrada como teste.</li>
-          <li>O site aplica o ajuste de <b>6%</b> sobre o pace do teste para achar o pace de referência e calcula Z1–Z5 (60–76% · 76–87% · 93–100% · 102–115% · &gt;115%).</li>
+          <li>O site aplica o ajuste de <b>6%</b> sobre o pace do teste para achar o pace de referência e calcula Z1–Z5 contínuas, sem gaps (60–76% · 76–87% até o LT1 · 87–100% até o LT2 · 100–115% · &gt;115%).</li>
           <li>Refaça a cada 6–8 semanas, ou após doença/pausa — não nesta semana de gripe.</li>
         </ol>
         <div class="polish-grid">
@@ -3152,8 +3152,8 @@ details.polish{margin:14px 0}details.polish>summary{cursor:pointer;font-weight:7
       return [
         { id: 'Z1', name: 'Z1 · Recuperação (60–76%)', cls: 'z1-bg', minPace: pace(0.76), maxPace: 9999, rangeLabel: `> ${formatPace(pace(0.76))}/km` },
         { id: 'Z2', name: 'Z2 · Aeróbico (76–87%)', cls: 'z2-bg', minPace: pace(0.87), maxPace: pace(0.76), rangeLabel: faixa(0.76, 0.87) },
-        { id: 'Z3', name: 'Z3 · Ritmo (93–100%)', cls: 'z3-bg', minPace: pace(1.00), maxPace: pace(0.93), rangeLabel: faixa(0.93, 1.00) },
-        { id: 'Z4', name: 'Z4 · Limiar (102–115%)', cls: 'z4-bg', minPace: pace(1.15), maxPace: pace(1.02), rangeLabel: faixa(1.02, 1.15) },
+        { id: 'Z3', name: 'Z3 · Ritmo (87–100%)', cls: 'z3-bg', minPace: pace(1.00), maxPace: pace(0.87), rangeLabel: faixa(0.87, 1.00) },
+        { id: 'Z4', name: 'Z4 · Limiar (100–115%)', cls: 'z4-bg', minPace: pace(1.15), maxPace: pace(1.00), rangeLabel: faixa(1.00, 1.15) },
         { id: 'Z5', name: 'Z5 · VO₂máx (>115%)', cls: 'z5-bg', minPace: 0, maxPace: pace(1.15), rangeLabel: `< ${formatPace(pace(1.15))}/km` }
       ];
     }
